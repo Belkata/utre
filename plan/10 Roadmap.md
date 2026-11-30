@@ -91,7 +91,7 @@ Split into **M5a** (local calendar on real tasks) and **M5b** (Google). Plan and
 
 ## M6: Import and switch-over
 - [x] Switched over: TickTick data imported, filters recreated, and Utre is the user's only task manager (reported 2026-11-28).
-- [ ] Back up and export the DB (a JSON dump), so I never get locked in.
+- [x] Back up and export the DB (a JSON dump), so I never get locked in. ✅ PR 76, 2026-11-30: `utre export` and desktop Export data…; no phone UI and no import yet
 
 **Exit:** TickTick uninstalled. 🎉
 
