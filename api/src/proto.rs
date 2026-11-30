@@ -293,6 +293,8 @@ api! {
     // Op-log maintenance; changes no visible state, so it isn't announced as a write.
     read Compact compact() -> usize => |s| s.compact();
     read OpCount op_count() -> usize => |s| s.op_count();
+    // A JSON snapshot of lists, tags, filters and tasks (Trash included) for backup.
+    read ExportJson export_json() -> String => |s| s.export_json();
 
     // ----- Google Calendar cache (per device; the fetching itself is Google* in the daemon) -----
     read GcalCalendars gcal_calendars() -> Vec<GcalCalendar> => |s| s.gcal_calendars();

@@ -2,10 +2,10 @@
 
 mod show;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use chrono_tz::Tz;
 use clap::{Args, Parser, Subcommand};
 use show::{SHORT_ID_LEN, line, offset_label, parse_offset, priority_name, short_id, when};
@@ -155,6 +155,15 @@ enum Command {
     Completed {
         #[arg(short, default_value_t = 20)]
         n: usize,
+    },
+    /// Export everything as one JSON document (lists, tags, filters, tasks, Trash).
+    Export {
+        /// Write to this file (created private, 0600) instead of printing.
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+        /// Overwrite the file if it exists.
+        #[arg(long, requires = "output")]
+        force: bool,
     },
     /// Import data from another app (one time, safe to repeat).
     Import {
@@ -503,6 +512,32 @@ fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
+/// Save an export privately (0600). An existing file is only replaced with `force`.
+fn write_export(path: &Path, json: &str, force: bool) -> Result<()> {
+    use std::io::Write;
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true);
+    if force {
+        opts.create(true).truncate(true);
+    } else {
+        opts.create_new(true);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let mut file = opts.open(path).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::AlreadyExists {
+            anyhow!("{} exists; use --force to overwrite it", path.display())
+        } else {
+            anyhow!("writing {}: {e}", path.display())
+        }
+    })?;
+    file.write_all(json.as_bytes())?;
+    Ok(())
+}
+
 fn parse_priority(s: &str) -> Result<u8> {
     Ok(match s.to_ascii_lowercase().as_str() {
         "0" | "none" => 0,
@@ -772,6 +807,16 @@ impl Ctx {
                         c.title,
                         when(c.completed_at, false, self.now, self.tz)
                     );
+                }
+            }
+            Command::Export { output, force } => {
+                let json = s.export_json()?;
+                match output {
+                    None => print!("{json}"),
+                    Some(path) => {
+                        write_export(&path, &json, force)?;
+                        eprintln!("exported to {}", path.display());
+                    }
                 }
             }
             Command::Google(cmd) => self.google(cmd)?,
@@ -1576,5 +1621,25 @@ mod tests {
         assert_eq!(super::peer_short("abc"), "abc");
         assert_eq!(super::peer_short("ééééééééééééé"), "éééééééééé");
         assert_eq!(super::peer_short(""), "");
+    }
+
+    #[test]
+    fn export_file_is_private_and_not_overwritten_without_force() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("utre-export-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("out.json");
+        super::write_export(&path, "{}\n", false).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{}\n");
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        let err = super::write_export(&path, "x", false).unwrap_err();
+        assert!(err.to_string().contains("--force"), "{err}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{}\n");
+        super::write_export(&path, "[1]", true).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "[1]");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
