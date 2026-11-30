@@ -8,6 +8,7 @@ mod calendar;
 mod checklist;
 mod dates;
 pub mod envvar;
+mod export;
 pub mod filter;
 mod gcal;
 pub mod hlc;
@@ -29,6 +30,7 @@ pub use dates::{
     Day, duration_label, is_overdue, local_day, local_tz, offset_label, parse_duration, parse_when,
     when_label,
 };
+pub use export::EXPORT_FORMAT_VERSION;
 pub use filter::{Cond, Filter, FilterRule, SavedFilter};
 pub use gcal::{
     GcalCalendar, GcalEvent, GcalEventUpdate, PUSH_FUTURE_DAYS, PUSH_PAST_DAYS, PushEvent,
