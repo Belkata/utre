@@ -59,6 +59,12 @@ Back to [[00 Overview]] · [[10 Roadmap]]. How M1 was built, and where it differ
 - Calendar drag follows the same rule (v0.8.3): `place_block` and `unschedule` call `auto_due_reminder` in their own `Store::write`. "Timed" is judged by the anchor (start, else due), because a dragged-on unscheduled task has a start and no due. A first drop on a time slot adds the reminder, which fires at the block's start; moving or resizing adds nothing; a drop on the all-day row or `unschedule` removes the auto reminder if it is the only live one. User-added reminders are never touched.
 - Unverified: a real alarm on the phone; detail pane refresh in the running app.
 
+## JSON export (2026-11-30, PR 76)
+- `Store::export_json()` returns a read-only, versioned snapshot of the current state: format `"utre-export"`, version 1 (`EXPORT_FORMAT_VERSION`). It holds lists, tags with their paths, filters and tasks (Trash included) with schedule, repeat, completions, reminders and checklist items. Bump the version only when a field changes meaning or goes away.
+- It is the current state, not the op-log. Left out: the op-log, sync keys, peers, Google data, per-device settings and `gcal_event_id` (Google push bookkeeping). Deleted lists, tags, reminders and checklist items are not exported, and a task's `list_id` is null if its list is deleted.
+- API call `ExportJson`; CLI `utre export [-o FILE] [--force]` (file mode 0600); desktop sidebar extras tile "Export data..." saves `utre-export-YYYY-MM-DD.json` to Downloads. No schema change (still v11).
+- Not built: phone export and any import of the format.
+
 ## Known gaps, for later milestones
 - **Subtask cycles from concurrent moves are resolved convergently (2026-11-26, schema v9).**
   - Local commands refuse cycles and depth over 3.
