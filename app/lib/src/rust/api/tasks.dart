@@ -82,6 +82,9 @@ abstract class TaskDb implements RustOpaqueInterface {
   /// Find or create every level of a path like `home/garden`. Returns the leaf's id.
   Future<String> ensureTagPath({required String path});
 
+  /// Everything as one JSON document (lists, tags, filters, tasks with Trash), for backup.
+  Future<String> exportJson();
+
   /// A saved filter's definition as JSON (`name`, `icon`, `rule`, `sort`, `show_completed`).
   Future<String?> filterJson({required String id});
 
