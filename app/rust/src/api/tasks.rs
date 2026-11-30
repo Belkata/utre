@@ -820,6 +820,11 @@ impl TaskDb {
         }
     }
 
+    /// Everything as one JSON document (lists, tags, filters, tasks with Trash), for backup.
+    pub fn export_json(&self) -> anyhow::Result<String> {
+        self.api.export_json()
+    }
+
     pub fn peers(&self) -> anyhow::Result<Vec<Peer>> {
         self.api.peers()
     }

@@ -7,6 +7,7 @@ import '../widget_bridge.dart';
 import 'controller.dart';
 import 'desk_prefs.dart';
 import 'detail.dart';
+import 'export_data.dart';
 import 'sidebar.dart';
 import 'task_list.dart';
 import 'theme.dart';
@@ -378,6 +379,14 @@ class _DeskShellState extends State<DeskShell> with WidgetsBindingObserver {
       extras: [
         for (var i = 0; i < widget.pages.length; i++)
           if (!widget.pages[i].top) pageTile(i),
+        if (exportSupported)
+          NavTile(
+            key: const Key('export-data'),
+            label: 'Export data…',
+            lead: Icon(Icons.download_outlined, size: 16, color: s.mute),
+            selected: false,
+            onTap: _exportData,
+          ),
         if (WidgetBridge.supported)
           NavTile(
             key: const Key('pin-widget'),
@@ -388,6 +397,17 @@ class _DeskShellState extends State<DeskShell> with WidgetsBindingObserver {
           ),
       ],
     );
+  }
+
+  Future<void> _exportData() async {
+    final messenger = ScaffoldMessenger.of(context);
+    String text;
+    try {
+      text = 'Exported to ${await exportData(c.db)}';
+    } catch (e) {
+      text = 'Export failed: $e';
+    }
+    messenger.showSnackBar(SnackBar(content: Text(text)));
   }
 
   Future<void> _pinWidget() async {
