@@ -121,7 +121,7 @@ First trust the signing key (fingerprint 8D9A9E543BB6D88237D174A78BE15C9843ADD34
 
 Then: sudo pacman -Sy utre-bin"
   gh release create "$tag" --repo "$gh_repo" --prerelease \
-    --target "$(git -C "$repo" rev-parse origin/main)" \
+    --target "$(git -C "$repo" rev-parse origin/main 2>/dev/null || echo main)" \
     --title "Arch package repository" --notes "$notes"
 fi
 gh release upload "$tag" --repo "$gh_repo" --clobber "${uploads[@]}"

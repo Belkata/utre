@@ -1,4 +1,4 @@
-# Warms the caches the release workflows (macos-release.yml, android-release.yml) restore.
+# Warms the caches the release workflows (release.yml) restore.
 #
 # Why a separate workflow: GitHub scopes a cache to the ref that saved it. A run triggered by a
 # tag can only read caches from that tag or from the default branch, so whatever a release run
@@ -19,8 +19,7 @@ on:
       - app/android/**/*.gradle
       - app/android/**/*.gradle.kts
       - app/android/**/gradle-wrapper.properties
-      - .github/workflows/macos-release.yml
-      - .github/workflows/android-release.yml
+      - .github/workflows/release.yml
       - .github/workflows/cache-warm.yml
   schedule:
     - cron: "17 4 * * 3"
