@@ -212,13 +212,16 @@ class _DeskShellState extends State<DeskShell> with WidgetsBindingObserver {
       );
     }
 
+    if (_searchFocus.context != null) return focus();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_searchFocus.context == null) {
         WidgetsBinding.instance.addPostFrameCallback((_) => focus());
+        WidgetsBinding.instance.scheduleFrame();
       } else {
         focus();
       }
     });
+    WidgetsBinding.instance.scheduleFrame();
   }
 
   bool get _typing {
