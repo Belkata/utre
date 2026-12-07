@@ -15,6 +15,8 @@ class TaskListPane extends StatelessWidget {
     required this.addFocus,
     required this.onOpen,
     this.leading,
+    this.onSearch,
+    this.searchBar,
   });
 
   final DeskController c;
@@ -25,6 +27,15 @@ class TaskListPane extends StatelessWidget {
 
   /// Shown before the title, e.g. the drawer button on narrow windows.
   final Widget? leading;
+
+  /// Narrow layout: shows a search button in the header that calls this.
+  final VoidCallback? onSearch;
+
+  /// Narrow layout, search mode: replaces the title row (back arrow, field, ✕). While
+  /// the query is empty the list shows a prompt instead of the previous view.
+  final Widget? searchBar;
+
+  bool get _prompt => searchBar != null && !c.searching;
 
   bool get _manual => sortable(c.view.kind) && c.sort.firstOrNull == 'manual';
 
@@ -74,46 +85,68 @@ class TaskListPane extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(18, 16, 18, 10),
-            // A fixed height, so views with and without the sort button line up.
-            child: SizedBox(
-              height: 34,
-              child: Row(
-                children: [
-                  ?leading,
-                  // Title and count take the free space, so the sort button stays
-                  // at the right edge whatever the title's length.
-                  Expanded(
-                    child: Row(
-                      children: [
-                        Flexible(
-                          child: Text(
-                            c.title,
-                            overflow: TextOverflow.ellipsis,
-                            style: manrope(19, FontWeight.w800, color: s.fg),
+          if (searchBar != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(4, 8, 8, 6),
+              child: SizedBox(height: 48, child: searchBar),
+            )
+          else
+            Padding(
+              padding: const EdgeInsets.fromLTRB(18, 16, 18, 10),
+              // A fixed height, so views with and without the sort button line up.
+              child: SizedBox(
+                height: 34,
+                child: Row(
+                  children: [
+                    ?leading,
+                    // Title and count take the free space, so the sort button stays
+                    // at the right edge whatever the title's length.
+                    Expanded(
+                      child: Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              c.title,
+                              overflow: TextOverflow.ellipsis,
+                              style: manrope(19, FontWeight.w800, color: s.fg),
+                            ),
                           ),
-                        ),
-                        const SizedBox(width: 10),
-                        Text(
-                          '${rows.length}',
-                          style: manrope(12, FontWeight.w600, color: s.mute),
-                        ),
-                      ],
+                          const SizedBox(width: 10),
+                          Text(
+                            '${rows.length}',
+                            style: manrope(12, FontWeight.w600, color: s.mute),
+                          ),
+                        ],
+                      ),
                     ),
-                  ),
-                  if (sortable(c.view.kind)) _SortMenu(c: c),
-                ],
+                    if (onSearch != null)
+                      IconButton(
+                        key: const Key('open-search'),
+                        tooltip: 'Search',
+                        constraints: const BoxConstraints(
+                          minWidth: 48,
+                          minHeight: 48,
+                        ),
+                        icon: Icon(Icons.search, color: s.fg),
+                        onPressed: onSearch,
+                      ),
+                    if (sortable(c.view.kind)) _SortMenu(c: c),
+                  ],
+                ),
               ),
             ),
-          ),
-          if (c.canAdd)
+          if (c.canAdd && !_prompt)
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
               child: _QuickAdd(c: c, focus: addFocus),
             ),
           Expanded(
-            child: !c.loaded
+            child: _prompt
+                ? const _EmptyState(
+                    kind: ViewKind.search,
+                    title: 'Search tasks',
+                  )
+                : !c.loaded
                 ? const SizedBox.shrink()
                 : rows.isEmpty
                 ? _EmptyState(kind: c.view.kind, title: empty)

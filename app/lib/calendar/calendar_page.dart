@@ -624,6 +624,14 @@ class _CalendarPageState extends State<CalendarPage> {
             () => _calendar.animateToDate(c.now()),
             key: const Key('cal-today'),
           ),
+          if (c.onSearchRequested != null)
+            IconButton(
+              key: const Key('open-search'),
+              tooltip: 'Search',
+              constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+              icon: Icon(Icons.search, color: s.fg),
+              onPressed: c.onSearchRequested,
+            ),
           const SizedBox(width: 6),
           PopupMenuButton<String>(
             key: const Key('view-picker'),
