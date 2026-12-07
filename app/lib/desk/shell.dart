@@ -67,6 +67,9 @@ class _DeskShellState extends State<DeskShell> with WidgetsBindingObserver {
   Timer? _searchTimer;
   bool _wasSearching = false;
 
+  /// Narrow layout: the top bar is a search field (the sidebar's field is wide-only).
+  bool _phoneSearch = false;
+
   /// Index into [DeskShell.pages] when a page is open instead of the tasks.
   int? _page;
 
@@ -89,6 +92,7 @@ class _DeskShellState extends State<DeskShell> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     c.addListener(_onChange);
+    c.onSearchRequested = _enterPhoneSearch;
     c.reload();
     DeskPrefs.load().then((p) {
       if (mounted) setState(() => _prefs = p);
@@ -197,7 +201,7 @@ class _DeskShellState extends State<DeskShell> with WidgetsBindingObserver {
   void _focusSearch() {
     final narrow = MediaQuery.sizeOf(context).width < wide;
     if (narrow) {
-      _scaffold.currentState?.openDrawer();
+      _enterPhoneSearch();
     } else if (_page != null && !_railOpen) {
       final p = widget.pages[_page!];
       if (p.railSidebar) setState(() => _railOpen = true);
@@ -222,6 +226,94 @@ class _DeskShellState extends State<DeskShell> with WidgetsBindingObserver {
       }
     });
     WidgetsBinding.instance.scheduleFrame();
+  }
+
+  /// The bar's search button: swap the title for a focused field. Shows the tasks first
+  /// when a page (the calendar) is open.
+  void _enterPhoneSearch() {
+    if (_phoneSearch) return;
+    setState(() {
+      _phoneSearch = true;
+      _page = null;
+      _railOpen = false;
+    });
+  }
+
+  /// Back arrow or system back: leave the search for the view open before it.
+  void _exitPhoneSearch() {
+    _searchTimer?.cancel();
+    _searchText.clear();
+    c.clearSearch();
+    if (mounted && _phoneSearch) setState(() => _phoneSearch = false);
+  }
+
+  /// ✕ in the bar: empty the text and stay in search mode.
+  void _phoneSearchClear() {
+    _searchTimer?.cancel();
+    _searchText.clear();
+    c.clearSearch();
+    _searchFocus.requestFocus();
+  }
+
+  Widget _phoneSearchBar() {
+    final s = context.soft;
+    return Focus(
+      onKeyEvent: (_, e) {
+        if (e is KeyDownEvent && e.logicalKey == LogicalKeyboardKey.escape) {
+          _exitPhoneSearch();
+          return KeyEventResult.handled;
+        }
+        return KeyEventResult.ignored;
+      },
+      child: Row(
+        children: [
+          IconButton(
+            key: const Key('search-back'),
+            tooltip: 'Close search',
+            constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+            icon: Icon(Icons.arrow_back, color: s.fg),
+            onPressed: _exitPhoneSearch,
+          ),
+          Expanded(
+            child: ValueListenableBuilder<TextEditingValue>(
+              valueListenable: _searchText,
+              builder: (context, value, _) => TextField(
+                key: const Key('search-field'),
+                controller: _searchText,
+                focusNode: _searchFocus,
+                autofocus: true,
+                textInputAction: TextInputAction.search,
+                style: manrope(16, FontWeight.w600, color: s.fg),
+                onChanged: _searchChanged,
+                onSubmitted: (text) {
+                  _searchTimer?.cancel();
+                  c.search(text);
+                },
+                decoration: InputDecoration(
+                  hintText: 'Search tasks',
+                  filled: false,
+                  border: InputBorder.none,
+                  enabledBorder: InputBorder.none,
+                  focusedBorder: InputBorder.none,
+                  suffixIcon: value.text.isEmpty
+                      ? null
+                      : IconButton(
+                          key: const Key('search-clear'),
+                          tooltip: 'Clear search',
+                          constraints: const BoxConstraints(
+                            minWidth: 48,
+                            minHeight: 48,
+                          ),
+                          icon: Icon(Icons.close, color: s.mute),
+                          onPressed: _phoneSearchClear,
+                        ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   bool get _typing {
@@ -433,24 +525,27 @@ class _DeskShellState extends State<DeskShell> with WidgetsBindingObserver {
           _page = i;
           _railOpen = false;
         });
+        if (_phoneSearch) _exitPhoneSearch();
         if (inDrawer) Navigator.of(context).pop();
       },
     );
     return DeskSidebar(
       c: c,
-      search: SearchField(
-        controller: _searchText,
-        focusNode: _searchFocus,
-        onChanged: _searchChanged,
-        onClear: _searchClear,
-        // On the phone the drawer covers the results: Enter shows them.
-        onSubmitted: (text) {
-          _searchTimer?.cancel();
-          _showTasks();
-          c.search(text);
-          if (inDrawer && c.searching) Navigator.of(context).pop();
-        },
-      ),
+      search: inDrawer
+          ? null
+          : SearchField(
+              controller: _searchText,
+              focusNode: _searchFocus,
+              onChanged: _searchChanged,
+              onClear: _searchClear,
+              // On the phone the drawer covers the results: Enter shows them.
+              onSubmitted: (text) {
+                _searchTimer?.cancel();
+                _showTasks();
+                c.search(text);
+                if (inDrawer && c.searching) Navigator.of(context).pop();
+              },
+            ),
       viewSelected: _page == null,
       collapsedTags: _prefs.collapsedTags,
       onCollapseTag: (id, folded) {
@@ -463,6 +558,7 @@ class _DeskShellState extends State<DeskShell> with WidgetsBindingObserver {
       },
       onPicked: () {
         _showTasks();
+        if (_phoneSearch) _exitPhoneSearch();
         if (inDrawer) Navigator.of(context).pop();
       },
       top: [
@@ -601,44 +697,65 @@ class _DeskShellState extends State<DeskShell> with WidgetsBindingObserver {
                 ),
               );
             }
-            return Scaffold(
-              key: _scaffold,
-              drawer: Drawer(
-                backgroundColor: s.side,
-                child: SafeArea(child: _sidebar(inDrawer: true)),
-              ),
-              body: SafeArea(
-                child: page != null && widget.pages[_page!].ownMenuButton
-                    ? page
-                    : page != null
-                    // A bar for the menu button, so it never covers the page's own title.
-                    ? Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Align(
-                            alignment: Alignment.centerLeft,
-                            child: IconButton(
-                              key: const Key('open-drawer'),
-                              tooltip: 'Menu',
-                              icon: const Icon(Icons.menu),
-                              onPressed: () =>
-                                  _scaffold.currentState?.openDrawer(),
+            return PopScope(
+              canPop: !_phoneSearch,
+              onPopInvokedWithResult: (didPop, _) {
+                if (!didPop) _exitPhoneSearch();
+              },
+              child: Scaffold(
+                key: _scaffold,
+                drawer: Drawer(
+                  backgroundColor: s.side,
+                  child: SafeArea(child: _sidebar(inDrawer: true)),
+                ),
+                body: SafeArea(
+                  child: page != null && widget.pages[_page!].ownMenuButton
+                      ? page
+                      : page != null
+                      // A bar for the menu button, so it never covers the page's own title.
+                      ? Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Row(
+                              children: [
+                                IconButton(
+                                  key: const Key('open-drawer'),
+                                  tooltip: 'Menu',
+                                  icon: const Icon(Icons.menu),
+                                  onPressed: () =>
+                                      _scaffold.currentState?.openDrawer(),
+                                ),
+                                const Spacer(),
+                                IconButton(
+                                  key: const Key('open-search'),
+                                  tooltip: 'Search',
+                                  constraints: const BoxConstraints(
+                                    minWidth: 48,
+                                    minHeight: 48,
+                                  ),
+                                  icon: const Icon(Icons.search),
+                                  onPressed: _enterPhoneSearch,
+                                ),
+                              ],
                             ),
+                            Expanded(child: page),
+                          ],
+                        )
+                      : TaskListPane(
+                          c: c,
+                          addFocus: _addFocus,
+                          onOpen: _openRow,
+                          onSearch: _phoneSearch ? null : _enterPhoneSearch,
+                          searchBar: _phoneSearch ? _phoneSearchBar() : null,
+                          leading: IconButton(
+                            key: const Key('open-drawer'),
+                            tooltip: 'Menu',
+                            icon: const Icon(Icons.menu),
+                            onPressed: () =>
+                                _scaffold.currentState?.openDrawer(),
                           ),
-                          Expanded(child: page),
-                        ],
-                      )
-                    : TaskListPane(
-                        c: c,
-                        addFocus: _addFocus,
-                        onOpen: _openRow,
-                        leading: IconButton(
-                          key: const Key('open-drawer'),
-                          tooltip: 'Menu',
-                          icon: const Icon(Icons.menu),
-                          onPressed: () => _scaffold.currentState?.openDrawer(),
                         ),
-                      ),
+                ),
               ),
             );
           },
