@@ -148,7 +148,33 @@ class DeskController extends ChangeNotifier {
       .replaceFirst(RegExp(r'^(AnyhowException|Exception)\(?'), '')
       .replaceFirst(RegExp(r'\)$'), '');
 
+  /// The view that was open when a search began; Esc or clearing the field returns to it.
+  TaskView? _beforeSearch;
+
+  bool get searching => view.kind == ViewKind.search;
+
+  /// Show tasks whose title matches [query]; a blank query leaves the search.
+  void search(String query) {
+    final q = query.trim();
+    if (q.isEmpty) {
+      clearSearch();
+      return;
+    }
+    if (!searching) _beforeSearch = view;
+    view = TaskView(kind: ViewKind.search, id: q);
+    reload();
+  }
+
+  /// Leave the search for the view that was open before it.
+  void clearSearch() {
+    if (!searching) return;
+    final back = _beforeSearch ?? const TaskView(kind: ViewKind.inbox);
+    _beforeSearch = null;
+    open(back);
+  }
+
   void open(TaskView v) {
+    if (v.kind != ViewKind.search) _beforeSearch = null;
     view = v;
     selectedId = null;
     detail = null;
@@ -203,13 +229,14 @@ class DeskController extends ChangeNotifier {
       ViewKind.filter => find(sb?.filters),
       ViewKind.completed => 'Completed',
       ViewKind.trash => 'Trash',
+      ViewKind.search => 'Search “${view.id ?? ''}”',
     };
   }
 
   /// Quick add makes sense where a new task has an obvious home.
   bool get canAdd => switch (view.kind) {
     ViewKind.inbox || ViewKind.list || ViewKind.tag || ViewKind.filter => true,
-    ViewKind.completed || ViewKind.trash => false,
+    ViewKind.completed || ViewKind.trash || ViewKind.search => false,
   };
 
   Future<void> add(String title) async {

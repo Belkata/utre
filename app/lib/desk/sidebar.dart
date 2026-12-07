@@ -24,6 +24,7 @@ class DeskSidebar extends StatelessWidget {
     this.viewSelected = true,
     this.collapsedTags = const {},
     this.onCollapseTag,
+    this.search,
   });
 
   final DeskController c;
@@ -43,6 +44,9 @@ class DeskSidebar extends StatelessWidget {
   /// Parent tags folded in the sidebar (per device), and how to fold or unfold one.
   final Set<String> collapsedTags;
   final void Function(String id, bool collapsed)? onCollapseTag;
+
+  /// The search field, right under the title.
+  final Widget? search;
 
   @override
   Widget build(BuildContext context) {
@@ -134,6 +138,11 @@ class DeskSidebar extends StatelessWidget {
               ],
             ),
           ),
+          if (search != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+              child: search,
+            ),
           nav(
             const TaskView(kind: ViewKind.inbox),
             'Inbox',

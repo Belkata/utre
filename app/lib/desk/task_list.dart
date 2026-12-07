@@ -66,6 +66,7 @@ class TaskListPane extends StatelessWidget {
       ViewKind.inbox => 'Inbox is empty',
       ViewKind.completed => 'Nothing completed yet',
       ViewKind.trash => 'Trash is empty',
+      ViewKind.search => 'No tasks match',
       _ => 'No tasks here',
     };
     return Container(
@@ -399,6 +400,7 @@ class _EmptyState extends StatelessWidget {
         'Tasks you finish show up here.',
       ),
       ViewKind.trash => (Icons.delete_outline, 'Deleted tasks wait here.'),
+      ViewKind.search => (Icons.search, 'Only titles are searched.'),
       ViewKind.filter => (
         Icons.filter_alt_outlined,
         'Nothing matches this filter right now.',
