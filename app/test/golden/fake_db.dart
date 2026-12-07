@@ -298,6 +298,15 @@ class FakeDb implements TaskDb {
       switch (view.kind) {
         ViewKind.completed =>
           _tasks.where((t) => t.done).map(_withDuration).toList(),
+        ViewKind.search =>
+          _tasks
+              .where(
+                (t) => t.title.toLowerCase().contains(
+                  (view.id ?? '').toLowerCase(),
+                ),
+              )
+              .map(_withDuration)
+              .toList(),
         _ => _tasks.where((t) => !t.done).map(_withDuration).toList(),
       };
 
