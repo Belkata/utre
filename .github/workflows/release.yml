@@ -22,6 +22,9 @@
 #   tag      rebuild an existing tag and upload to its release (reused if it exists)
 #   dry_run  build everything, keep the files as workflow artifacts only, touch no release and no
 #            repository; signing steps are skipped when the secrets are missing
+# Caches: only main saves them; tag runs and dry runs on other refs only restore (a tag can read only
+# main's caches). cache-warm.yml calls this workflow as a dry run on main, so the keys saved there are
+# exactly the ones the jobs below restore.
 # The local scripts (build-apk.sh, build-linux-tarball.sh, pacman-repo-publish.sh,
 # macos-release-sign.sh) still work as a manual fallback.
 name: Release
@@ -29,6 +32,13 @@ name: Release
 on:
   push:
     tags: ["v*"]
+  workflow_call:
+    inputs:
+      dry_run:
+        description: "Always a dry run when called from cache-warm.yml"
+        required: false
+        type: boolean
+        default: true
   workflow_dispatch:
     inputs:
       tag:
@@ -47,12 +57,12 @@ permissions:
 
 # Releases are sequential and a running release must never be cancelled half way.
 concurrency:
-  group: release
+  group: release-${{ format('{0}', inputs.dry_run) == 'true' && 'dry' || 'real' }}
   cancel-in-progress: false
 
 env:
-  TAG_INPUT: ${{ github.event.inputs.tag || (github.ref_type == 'tag' && github.ref_name) || '' }}
-  DRY_RUN: ${{ github.event.inputs.dry_run == 'true' }}
+  TAG_INPUT: ${{ inputs.tag || (github.ref_type == 'tag' && github.ref_name) || '' }}
+  DRY_RUN: ${{ format('{0}', inputs.dry_run) == 'true' }}
 
 jobs:
   prepare:
@@ -80,7 +90,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.inputs.tag || github.ref }}
+          ref: ${{ inputs.tag || github.ref }}
           persist-credentials: false
 
       - name: Work out the tag and version
@@ -191,9 +201,13 @@ jobs:
 
       # Saved by cache-warm.yml on main; tag runs only restore. Key must match that workflow.
       - name: Restore cargokit
+        id: cargokit
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: app/build/utre_bridge/build
+          path: |
+            app/build/utre_bridge/build
+            ~/.cargo/registry
+            ~/.cargo/git
           key: android-cargokit-${{ hashFiles('Cargo.lock') }}
           restore-keys: android-cargokit-
 
@@ -250,6 +264,16 @@ jobs:
             exit 1
           fi
 
+      - name: Save cargokit
+        if: github.ref == 'refs/heads/main' && steps.cargokit.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            app/build/utre_bridge/build
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: android-cargokit-${{ hashFiles('Cargo.lock') }}
+
   linux:
     name: Linux tarball (Arch)
     needs: prepare
@@ -262,6 +286,20 @@ jobs:
     env:
       LANG: en_US.UTF-8
     steps:
+      # Downloaded packages, refreshed weekly by cache-warm (Arch drops old versions, so an old
+      # cache only helps for packages that haven't changed).
+      - name: Week
+        id: week
+        run: echo "w=$(date +%G-%V)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the pacman package cache
+        id: pacman-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /var/cache/pacman/pkg
+          key: pacman-linux-${{ steps.week.outputs.w }}
+          restore-keys: pacman-linux-
+
       - name: Arch packages
         run: |
           pacman -Syu --noconfirm --needed \
@@ -303,6 +341,13 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
+      - name: Save the pacman package cache
+        if: github.ref == 'refs/heads/main' && steps.pacman-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /var/cache/pacman/pkg
+          key: pacman-linux-${{ steps.week.outputs.w }}
+
   macos:
     name: Build Utre.app (macOS)
     needs: prepare
@@ -333,21 +378,22 @@ jobs:
           cache: true
           pub-cache-key: pub-${{ hashFiles('app/pubspec.lock') }}
 
-      # Caches saved by cache-warm.yml on main (a tag run can't read other tags' caches, so
-      # nothing is saved here). Keys must match that workflow.
+      # Only main saves (via cache-warm.yml's dry run); a tag run can't share its own caches.
       - name: Cache cargo registry and target/
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: macos-release
-          save-if: "false"
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Restore cargokit and Pods
+        id: mac-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             app/build/macos/Build/Intermediates.noindex/Pods.build/Release/utre_bridge.build/aarch64-apple-darwin
             app/build/macos/Build/Intermediates.noindex/Pods.build/Release/utre_bridge.build/x86_64-apple-darwin
             app/macos/Pods
+            ~/Library/Caches/CocoaPods
           key: macos-cargokit-pods-${{ hashFiles('Cargo.lock', 'app/macos/Podfile.lock') }}
           restore-keys: macos-cargokit-pods-
 
@@ -377,6 +423,17 @@ jobs:
           path: dist/utre-${{ needs.prepare.outputs.version }}-macos.zip
           retention-days: 14
           if-no-files-found: error
+
+      - name: Save cargokit and Pods
+        if: github.ref == 'refs/heads/main' && steps.mac-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            app/build/macos/Build/Intermediates.noindex/Pods.build/Release/utre_bridge.build/aarch64-apple-darwin
+            app/build/macos/Build/Intermediates.noindex/Pods.build/Release/utre_bridge.build/x86_64-apple-darwin
+            app/macos/Pods
+            ~/Library/Caches/CocoaPods
+          key: macos-cargokit-pods-${{ hashFiles('Cargo.lock', 'app/macos/Podfile.lock') }}
 
   publish:
     name: Upload, sign, publish repo
@@ -408,6 +465,13 @@ jobs:
               exit 1
             fi
           fi
+
+      - name: Restore the pacman package cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /var/cache/pacman/pkg
+          key: pacman-linux-restore-only
+          restore-keys: pacman-linux-
 
       # makepkg refuses to run as root, so the scripts run as an ordinary user.
       - name: Arch packages and a build user
@@ -499,6 +563,13 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
+      - name: Restore the pacman package cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /var/cache/pacman/pkg
+          key: pacman-linux-restore-only
+          restore-keys: pacman-linux-
+
       - name: Arch packages
         run: pacman -Syu --noconfirm --needed git github-cli gnupg
 
