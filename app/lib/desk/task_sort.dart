@@ -29,7 +29,7 @@ SortChoice? sortChoiceOf(List<String> sort) {
 /// Views with a sort menu.
 bool sortable(ViewKind k) => switch (k) {
   ViewKind.inbox || ViewKind.list || ViewKind.tag || ViewKind.filter => true,
-  ViewKind.completed || ViewKind.trash => false,
+  ViewKind.completed || ViewKind.trash || ViewKind.search => false,
 };
 
 /// Where the task at `from` lands when dropped at `to` (counted after it was lifted

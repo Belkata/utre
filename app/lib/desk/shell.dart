@@ -1,3 +1,5 @@
+import 'dart:async';
+
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -7,6 +9,7 @@ import '../widget_bridge.dart';
 import 'controller.dart';
 import 'desk_prefs.dart';
 import 'detail.dart';
+import 'search_field.dart';
 import 'export_data.dart';
 import 'sidebar.dart';
 import 'task_list.dart';
@@ -59,6 +62,10 @@ class _DeskShellState extends State<DeskShell> with WidgetsBindingObserver {
   final _addFocus = FocusNode(debugLabel: 'quick-add');
   final _titleFocus = FocusNode(debugLabel: 'detail-title');
   final _scaffold = GlobalKey<ScaffoldState>();
+  final _searchFocus = FocusNode(debugLabel: 'search');
+  final _searchText = TextEditingController();
+  Timer? _searchTimer;
+  bool _wasSearching = false;
 
   /// Index into [DeskShell.pages] when a page is open instead of the tasks.
   int? _page;
@@ -102,7 +109,9 @@ class _DeskShellState extends State<DeskShell> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     c.removeListener(_onChange);
     c.dispose();
-    for (final f in [_keys, _addFocus, _titleFocus]) {
+    _searchTimer?.cancel();
+    _searchText.dispose();
+    for (final f in [_keys, _addFocus, _titleFocus, _searchFocus]) {
       f.dispose();
     }
     super.dispose();
@@ -151,7 +160,65 @@ class _DeskShellState extends State<DeskShell> with WidgetsBindingObserver {
       c.error = null;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err)));
     }
+    // The search ended some other way (a sidebar view was picked): empty the field.
+    final searching = c.searching;
+    if (_wasSearching && !searching) {
+      _searchTimer?.cancel();
+      _searchText.clear();
+    }
+    _wasSearching = searching;
     WidgetBridge.changed();
+  }
+
+  /// Typing in the search field: show the results after a short quiet time.
+  void _searchChanged(String text) {
+    _searchTimer?.cancel();
+    if (text.trim().isEmpty) {
+      c.clearSearch();
+      return;
+    }
+    _searchTimer = Timer(const Duration(milliseconds: 150), () {
+      if (!mounted) return;
+      _showTasks();
+      c.search(text);
+    });
+  }
+
+  /// ✕ or Esc in the field: back to the view that was open before searching.
+  void _searchClear() {
+    _searchTimer?.cancel();
+    _searchText.clear();
+    c.clearSearch();
+    _keys.requestFocus();
+  }
+
+  /// Ctrl+F or `/`: focus the search field, unfolding the rail or opening the drawer if
+  /// the sidebar isn't on screen.
+  void _focusSearch() {
+    final narrow = MediaQuery.sizeOf(context).width < wide;
+    if (narrow) {
+      _scaffold.currentState?.openDrawer();
+    } else if (_page != null && !_railOpen) {
+      final p = widget.pages[_page!];
+      if (p.railSidebar) setState(() => _railOpen = true);
+    }
+    // The field is built in this frame or the next (a drawer animates in).
+    void focus() {
+      if (!mounted) return;
+      _searchFocus.requestFocus();
+      _searchText.selection = TextSelection(
+        baseOffset: 0,
+        extentOffset: _searchText.text.length,
+      );
+    }
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_searchFocus.context == null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) => focus());
+      } else {
+        focus();
+      }
+    });
   }
 
   bool get _typing {
@@ -167,6 +234,12 @@ class _DeskShellState extends State<DeskShell> with WidgetsBindingObserver {
       return KeyEventResult.ignored;
     }
     final k = e.logicalKey;
+    if (k == LogicalKeyboardKey.keyF &&
+        (HardwareKeyboard.instance.isControlPressed ||
+            HardwareKeyboard.instance.isMetaPressed)) {
+      _focusSearch();
+      return KeyEventResult.handled;
+    }
     if (_typing) {
       if (k == LogicalKeyboardKey.escape) {
         _keys.requestFocus();
@@ -180,7 +253,11 @@ class _DeskShellState extends State<DeskShell> with WidgetsBindingObserver {
       return KeyEventResult.ignored;
     }
     final sel = c.selectedId;
-    if (k == LogicalKeyboardKey.keyN && c.canAdd) {
+    if (k == LogicalKeyboardKey.slash) {
+      _focusSearch();
+    } else if (k == LogicalKeyboardKey.escape && c.searching) {
+      _searchClear();
+    } else if (k == LogicalKeyboardKey.keyN && c.canAdd) {
       _showTasks();
       _addFocus.requestFocus();
     } else if (k == LogicalKeyboardKey.arrowDown) {
@@ -358,6 +435,19 @@ class _DeskShellState extends State<DeskShell> with WidgetsBindingObserver {
     );
     return DeskSidebar(
       c: c,
+      search: SearchField(
+        controller: _searchText,
+        focusNode: _searchFocus,
+        onChanged: _searchChanged,
+        onClear: _searchClear,
+        // On the phone the drawer covers the results: Enter shows them.
+        onSubmitted: (text) {
+          _searchTimer?.cancel();
+          _showTasks();
+          c.search(text);
+          if (inDrawer && c.searching) Navigator.of(context).pop();
+        },
+      ),
       viewSelected: _page == null,
       collapsedTags: _prefs.collapsedTags,
       onCollapseTag: (id, folded) {
