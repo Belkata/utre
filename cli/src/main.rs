@@ -46,6 +46,14 @@ enum Command {
     },
     /// Show Inbox (default), or tasks from a list, tag, filter or view.
     Ls(LsArgs),
+    /// Find open and done tasks whose title matches every word (as a prefix).
+    Search {
+        #[arg(required = true)]
+        words: Vec<String>,
+        /// Most results to show.
+        #[arg(long, default_value_t = 50)]
+        limit: usize,
+    },
     /// Show one task in full: dates, tags, checklist, reminders, subtasks.
     Show { id: String },
     /// Change a task's fields.
@@ -582,6 +590,10 @@ impl Ctx {
                 println!("Added {}  {}{where_}", short_id(&task.id), task.title);
             }
             Command::Ls(args) => self.ls(args)?,
+            Command::Search { words, limit } => {
+                let found = self.store.search_tasks(&words.join(" "), limit)?;
+                self.print_tasks(&found, "No tasks match.");
+            }
             Command::Show { id } => self.show(&self.task_id(&id)?)?,
             Command::Edit {
                 id,
