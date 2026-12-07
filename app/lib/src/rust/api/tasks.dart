@@ -972,4 +972,4 @@ class TaskView {
           id == other.id;
 }
 
-enum ViewKind { inbox, list, tag, filter, completed, trash }
+enum ViewKind { inbox, list, tag, filter, completed, trash, search }

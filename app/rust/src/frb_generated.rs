@@ -5774,6 +5774,7 @@ impl SseDecode for crate::api::tasks::ViewKind {
             3 => crate::api::tasks::ViewKind::Filter,
             4 => crate::api::tasks::ViewKind::Completed,
             5 => crate::api::tasks::ViewKind::Trash,
+            6 => crate::api::tasks::ViewKind::Search,
             _ => unreachable!("Invalid variant for ViewKind: {}", inner),
         };
     }
@@ -6463,6 +6464,7 @@ impl flutter_rust_bridge::IntoDart for FrbWrapper<crate::api::tasks::ViewKind> {
             crate::api::tasks::ViewKind::Filter => 3.into_dart(),
             crate::api::tasks::ViewKind::Completed => 4.into_dart(),
             crate::api::tasks::ViewKind::Trash => 5.into_dart(),
+            crate::api::tasks::ViewKind::Search => 6.into_dart(),
             _ => unreachable!(),
         }
     }
@@ -7019,6 +7021,7 @@ impl SseEncode for crate::api::tasks::ViewKind {
                 crate::api::tasks::ViewKind::Filter => 3,
                 crate::api::tasks::ViewKind::Completed => 4,
                 crate::api::tasks::ViewKind::Trash => 5,
+                crate::api::tasks::ViewKind::Search => 6,
                 _ => {
                     unimplemented!("");
                 }

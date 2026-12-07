@@ -35,6 +35,7 @@ pub enum _ViewKind {
     Filter,
     Completed,
     Trash,
+    Search,
 }
 
 #[frb(mirror(TaskView))]
