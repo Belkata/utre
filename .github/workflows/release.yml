@@ -1,0 +1,548 @@
+# The whole release, built and published in GitHub Actions (plan/10 "Move all builds to CI").
+# A `v*` tag push does everything; the laptop only bumps the version, tags and verifies.
+#
+#   prepare   checks the tag against app/pubspec.yaml, creates the pre-release (notes from the
+#             annotated tag message), and says which secrets are set.
+#   apk       builds the release APK with scripts/build-apk.sh (certificate checked against
+#             packaging/android/release-cert.sha256). Needs the ANDROID_* secrets.
+#   linux     builds the Linux tarball in an archlinux:base-devel container (glibc and libs match Arch).
+#   macos     builds Utre.app and zips it (ad hoc signed).
+#   publish   uploads the APK, tarball and zip to the release, signs the macOS zip with the repo
+#             GPG key, and publishes utre-bin to the `arch-repo` pacman repository. Needs the key.
+#   verify    pulls the new package from the repository from outside, with SigLevel Required, and
+#             checks that every asset is on the release.
+#
+# Secrets (set by the user, see plan/07 "Release signing" and plan/08 "Packaging"):
+#   ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD,
+#   UTRE_GOOGLE_ANDROID_CLIENT_ID, UTRE_REPO_GPG_PRIVATE_KEY, and optionally UTRE_REPO_GPG_PASSPHRASE.
+# Missing secrets never produce an unsigned or debug-signed release: the build jobs still run, but
+# the job that needs them fails with an error naming what is missing, and publish does not start.
+#
+# Manual runs (workflow_dispatch):
+#   tag      rebuild an existing tag and upload to its release (reused if it exists)
+#   dry_run  build everything, keep the files as workflow artifacts only, touch no release and no
+#            repository; signing steps are skipped when the secrets are missing
+# The local scripts (build-apk.sh, build-linux-tarball.sh, pacman-repo-publish.sh,
+# macos-release-sign.sh) still work as a manual fallback.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to (re)build and upload to, e.g. v0.8.15. Empty with dry_run builds the current ref."
+        required: false
+        type: string
+      dry_run:
+        description: "Build everything, upload only workflow artifacts, change no release or repository"
+        required: false
+        type: boolean
+        default: false
+
+# Least privilege: jobs read by default; prepare and publish add contents: write.
+permissions:
+  contents: read
+
+# Releases are sequential and a running release must never be cancelled half way.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  TAG_INPUT: ${{ github.event.inputs.tag || (github.ref_type == 'tag' && github.ref_name) || '' }}
+  DRY_RUN: ${{ github.event.inputs.dry_run == 'true' }}
+
+jobs:
+  prepare:
+    name: Prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+      ref: ${{ steps.meta.outputs.ref }}
+      dry: ${{ steps.meta.outputs.dry }}
+      android_ok: ${{ steps.secrets.outputs.android_ok }}
+      gpg_ok: ${{ steps.secrets.outputs.gpg_ok }}
+    env:
+      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+      UTRE_GOOGLE_ANDROID_CLIENT_ID: ${{ secrets.UTRE_GOOGLE_ANDROID_CLIENT_ID }}
+      UTRE_REPO_GPG_PRIVATE_KEY: ${{ secrets.UTRE_REPO_GPG_PRIVATE_KEY }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+          persist-credentials: false
+
+      - name: Work out the tag and version
+        id: meta
+        run: |
+          pub="$(sed -n 's/^version: *\([0-9][0-9.]*\).*/\1/p' app/pubspec.yaml | head -n1)"
+          [ -n "$pub" ] || { echo "::error::no version in app/pubspec.yaml"; exit 1; }
+          if [ -n "$TAG_INPUT" ]; then
+            tag="$TAG_INPUT"
+            ref="$TAG_INPUT"
+            version="${tag#v}"
+            if [ "$version" != "$pub" ]; then
+              echo "::error::tag $tag does not match app/pubspec.yaml version $pub"
+              exit 1
+            fi
+          elif [ "$DRY_RUN" = true ]; then
+            version="$pub"
+            tag="v$pub"
+            ref="$GITHUB_SHA"
+          else
+            echo "::error::a manual run needs the tag input, or dry_run"
+            exit 1
+          fi
+          {
+            echo "tag=$tag"
+            echo "version=$version"
+            echo "ref=$ref"
+            echo "dry=$DRY_RUN"
+          } >> "$GITHUB_OUTPUT"
+          echo "### Release $tag (dry run: $DRY_RUN)" >> "$GITHUB_STEP_SUMMARY"
+
+      # Secrets can't be tested in `if:`, so say here which groups are complete. Nothing is printed.
+      - name: Check the secrets
+        id: secrets
+        run: |
+          android=true
+          for v in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS \
+                   ANDROID_KEY_PASSWORD UTRE_GOOGLE_ANDROID_CLIENT_ID; do
+            [ -n "${!v}" ] || { android=false; echo "missing: $v"; }
+          done
+          gpg=true
+          [ -n "$UTRE_REPO_GPG_PRIVATE_KEY" ] || { gpg=false; echo "missing: UTRE_REPO_GPG_PRIVATE_KEY"; }
+          {
+            echo "android_ok=$android"
+            echo "gpg_ok=$gpg"
+          } >> "$GITHUB_OUTPUT"
+          echo "Android secrets complete: $android; GPG key present: $gpg" >> "$GITHUB_STEP_SUMMARY"
+
+      # The release exists before the builds finish, so a failed build leaves a visible pre-release
+      # rather than nothing. An existing release for the tag (made by hand) is reused as it is.
+      - name: Create the pre-release
+        if: env.DRY_RUN != 'true'
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "release $TAG exists; reusing it"
+            exit 0
+          fi
+          git fetch --no-tags --depth=1 origin "+refs/tags/$TAG:refs/tags/$TAG"
+          notes=""
+          if [ "$(git cat-file -t "refs/tags/$TAG")" = tag ]; then
+            notes="$(git tag -l --format='%(contents)' "$TAG")"
+          fi
+          [ -n "$notes" ] || notes="Utre $VERSION."
+          printf '%s\n' "$notes" > "$RUNNER_TEMP/notes.md"
+          gh release create "$TAG" --prerelease --verify-tag --title "$TAG" --notes-file "$RUNNER_TEMP/notes.md"
+
+  apk:
+    name: Android APK
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      ANDROID_OK: ${{ needs.prepare.outputs.android_ok }}
+      VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.prepare.outputs.ref }}
+          persist-credentials: false
+
+      - name: Java 21
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+
+      - name: Rust 1.100 with the Android targets
+        run: |
+          rustup toolchain install 1.100.0 --profile minimal
+          rustup default 1.100.0
+          rustup target add aarch64-linux-android
+
+      - name: Flutter 3.50.1
+        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          flutter-version: "3.50.1"
+          channel: stable
+          cache: true
+          pub-cache-key: pub-${{ hashFiles('app/pubspec.lock') }}
+
+      - name: Android NDK 28.2
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;28.2.13676358" "platforms;android-36" > /dev/null
+
+      # Saved by cache-warm.yml on main; tag runs only restore. Key must match that workflow.
+      - name: Restore cargokit
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: app/build/utre_bridge/build
+          key: android-cargokit-${{ hashFiles('Cargo.lock') }}
+          restore-keys: android-cargokit-
+
+      # The keystore lives in RUNNER_TEMP, readable only by us, and is deleted at the end.
+      - name: Release keystore from secrets
+        if: env.ANDROID_OK == 'true'
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          umask 077
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          {
+            echo "storeFile=$RUNNER_TEMP/release.jks"
+            echo "storePassword=$STORE_PASSWORD"
+            echo "keyAlias=$KEY_ALIAS"
+            echo "keyPassword=$KEY_PASSWORD"
+          } > app/android/key.properties
+
+      # build-apk.sh fails (and deletes the APK) when the certificate is not the release one.
+      - name: Build and check the release APK
+        if: env.ANDROID_OK == 'true'
+        env:
+          UTRE_GOOGLE_ANDROID_CLIENT_ID: ${{ secrets.UTRE_GOOGLE_ANDROID_CLIENT_ID }}
+        run: scripts/build-apk.sh
+
+      - name: Remove the keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release.jks" app/android/key.properties
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: env.ANDROID_OK == 'true'
+        with:
+          name: apk
+          path: dist/utre-${{ needs.prepare.outputs.version }}-arm64.apk
+          retention-days: 14
+          if-no-files-found: error
+
+      # Without the secrets the APK would be debug-signed, so it is built only to prove the build
+      # works (debug key, thrown away) and the job fails: nothing unsigned is ever published.
+      - name: Missing secrets
+        if: env.ANDROID_OK != 'true'
+        env:
+          DRY: ${{ needs.prepare.outputs.dry }}
+        run: |
+          (cd app && flutter build apk --release --target-platform android-arm64)
+          msg="the Android signing secrets are not all set (ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD, UTRE_GOOGLE_ANDROID_CLIENT_ID); no APK was kept. See plan/07 Release signing."
+          if [ "$DRY" = true ]; then
+            echo "::warning title=APK not signed::$msg"
+          else
+            echo "::error title=APK not signed::$msg"
+            exit 1
+          fi
+
+  linux:
+    name: Linux tarball (Arch)
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    container: archlinux:base-devel
+    defaults:
+      run:
+        shell: bash
+    env:
+      LANG: en_US.UTF-8
+    steps:
+      - name: Arch packages
+        run: |
+          pacman -Syu --noconfirm --needed \
+            git curl unzip xz which clang cmake ninja pkgconf gtk3 rustup
+          git config --global --add safe.directory '*'
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.prepare.outputs.ref }}
+          persist-credentials: false
+
+      - name: Rust 1.100
+        run: |
+          rustup toolchain install 1.100.0 --profile minimal
+          rustup default 1.100.0
+
+      - name: Flutter 3.50.1
+        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          flutter-version: "3.50.1"
+          channel: stable
+          cache: true
+          pub-cache-key: pub-${{ hashFiles('app/pubspec.lock') }}
+
+      # Only main (a dry run there) writes this cache; tag runs restore it.
+      - name: Cache cargo registry and target/
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: linux-release
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Build the tarball
+        run: scripts/build-linux-tarball.sh --version "${{ needs.prepare.outputs.version }}"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-tarball
+          path: dist/utre-${{ needs.prepare.outputs.version }}-linux-x86_64.tar.gz
+          retention-days: 14
+          if-no-files-found: error
+
+  macos:
+    name: Build Utre.app (macOS)
+    needs: prepare
+    runs-on: macos-latest
+    timeout-minutes: 90
+    env:
+      LANG: en_US.UTF-8
+      LC_ALL: en_US.UTF-8
+      VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.prepare.outputs.ref }}
+          persist-credentials: false
+
+      # Flutter builds Utre.app for arm64 and x86_64, and cargokit builds the bridge for both.
+      - name: Rust 1.100
+        run: |
+          rustup toolchain install 1.100.0 --profile minimal \
+            --target aarch64-apple-darwin --target x86_64-apple-darwin
+          rustup default 1.100.0
+
+      - name: Flutter 3.50.1
+        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          flutter-version: "3.50.1"
+          channel: stable
+          cache: true
+          pub-cache-key: pub-${{ hashFiles('app/pubspec.lock') }}
+
+      # Caches saved by cache-warm.yml on main (a tag run can't read other tags' caches, so
+      # nothing is saved here). Keys must match that workflow.
+      - name: Cache cargo registry and target/
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: macos-release
+          save-if: "false"
+
+      - name: Restore cargokit and Pods
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            app/build/macos/Build/Intermediates.noindex/Pods.build/Release/utre_bridge.build/aarch64-apple-darwin
+            app/build/macos/Build/Intermediates.noindex/Pods.build/Release/utre_bridge.build/x86_64-apple-darwin
+            app/macos/Pods
+          key: macos-cargokit-pods-${{ hashFiles('Cargo.lock', 'app/macos/Podfile.lock') }}
+          restore-keys: macos-cargokit-pods-
+
+      # CocoaPods ships on the runner image; flutter build macos runs it. UTF-8 locale is set above.
+      - name: Build Utre.app
+        run: scripts/build-macos.sh --no-dmg
+
+      - name: Check the bundle version matches the tag
+        run: |
+          app="app/build/macos/Build/Products/Release/Utre.app"
+          got="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")"
+          if [[ "$got" != "$VERSION" ]]; then
+            echo "::error::bundle is version $got but the release is $VERSION"
+            exit 1
+          fi
+
+      - name: Zip
+        run: |
+          mkdir -p dist
+          cd app/build/macos/Build/Products/Release
+          ditto -c -k --sequesterRsrc --keepParent Utre.app "$GITHUB_WORKSPACE/dist/utre-$VERSION-macos.zip"
+          ls -l "$GITHUB_WORKSPACE/dist"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-zip
+          path: dist/utre-${{ needs.prepare.outputs.version }}-macos.zip
+          retention-days: 14
+          if-no-files-found: error
+
+  publish:
+    name: Upload, sign, publish repo
+    needs: [prepare, apk, linux, macos]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    container: archlinux:base-devel
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+    env:
+      TAG: ${{ needs.prepare.outputs.tag }}
+      VERSION: ${{ needs.prepare.outputs.version }}
+      DRY: ${{ needs.prepare.outputs.dry }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      GPG_OK: ${{ needs.prepare.outputs.gpg_ok }}
+    steps:
+      - name: Check the signing key
+        run: |
+          if [ "$GPG_OK" != true ]; then
+            msg="the UTRE_REPO_GPG_PRIVATE_KEY secret is not set, so nothing was signed or published. See plan/08 Packaging."
+            if [ "$DRY" = true ]; then
+              echo "::warning title=No signing key::$msg Dry run: the package is built unsigned for a check only."
+            else
+              echo "::error title=No signing key::$msg"
+              exit 1
+            fi
+          fi
+
+      # makepkg refuses to run as root, so the scripts run as an ordinary user.
+      - name: Arch packages and a build user
+        run: |
+          pacman -Syu --noconfirm --needed git github-cli gnupg \
+            gtk3 glibc gcc-libs zlib fontconfig libepoxy wayland hicolor-icon-theme
+          useradd -m builder
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.prepare.outputs.ref }}
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: artifacts
+
+      - name: Lay out dist/
+        run: |
+          mkdir -p dist
+          mv artifacts/*/* dist/
+          ls -l dist
+          chown -R builder:builder "$GITHUB_WORKSPACE"
+
+      # The secret goes into a file only the build user can read; the import script deletes it.
+      - name: Import the repository key
+        if: env.GPG_OK == 'true'
+        env:
+          UTRE_REPO_GPG_PRIVATE_KEY: ${{ secrets.UTRE_REPO_GPG_PRIVATE_KEY }}
+          UTRE_REPO_GPG_PASSPHRASE: ${{ secrets.UTRE_REPO_GPG_PASSPHRASE }}
+        run: |
+          umask 077
+          install -m600 -o builder -g builder /dev/null /home/builder/gpg-key.asc
+          install -m600 -o builder -g builder /dev/null /home/builder/gpg-pass
+          printf '%s' "$UTRE_REPO_GPG_PRIVATE_KEY" > /home/builder/gpg-key.asc
+          printf '%s' "$UTRE_REPO_GPG_PASSPHRASE" > /home/builder/gpg-pass
+          scripts/ci/as-builder bash scripts/ci/import-gpg-key.sh
+
+      - name: Upload the assets to the release
+        if: env.DRY != 'true'
+        run: |
+          gh release upload "$TAG" --clobber \
+            "dist/utre-$VERSION-arm64.apk" \
+            "dist/utre-$VERSION-linux-x86_64.tar.gz" \
+            "dist/utre-$VERSION-macos.zip"
+
+      # The daemon's updater downloads the zip and checks this detached signature.
+      - name: Sign the macOS zip
+        if: env.GPG_OK == 'true'
+        run: |
+          if [ "$DRY" = true ]; then
+            scripts/ci/as-builder bash -c '
+              gpg --batch --yes --detach-sign --local-user 8D9A9E543BB6D88237D174A78BE15C9843ADD341 \
+                --output "$HOME/test.sig" "dist/utre-$VERSION-macos.zip" &&
+              gpg --verify "$HOME/test.sig" "dist/utre-$VERSION-macos.zip"'
+          else
+            scripts/ci/as-builder scripts/macos-release-sign.sh "$VERSION"
+          fi
+
+      - name: Publish utre-bin to the pacman repository
+        run: |
+          if [ "$DRY" = true ]; then
+            flag=--dry-run
+            [ "$GPG_OK" = true ] || flag="--dry-run --unsigned"
+            # shellcheck disable=SC2086
+            scripts/ci/as-builder scripts/pacman-repo-publish.sh "$VERSION" $flag
+          else
+            scripts/ci/as-builder scripts/pacman-repo-publish.sh "$VERSION"
+          fi
+
+      - name: Remove the key
+        if: always()
+        run: |
+          scripts/ci/as-builder bash -c 'gpgconf --kill all; rm -rf "$HOME/.gnupg" "$HOME/gpg-key.asc" "$HOME/gpg-pass"' || true
+
+  verify:
+    name: Verify the repository and the assets
+    needs: [prepare, publish]
+    if: needs.prepare.outputs.dry != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    container: archlinux:base-devel
+    defaults:
+      run:
+        shell: bash
+    env:
+      TAG: ${{ needs.prepare.outputs.tag }}
+      VERSION: ${{ needs.prepare.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Arch packages
+        run: pacman -Syu --noconfirm --needed git github-cli gnupg
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.prepare.outputs.ref }}
+          persist-credentials: false
+
+      - name: Every asset is on the release
+        run: |
+          have="$(gh release view "$TAG" --json assets --jq '.assets[].name')"
+          echo "$have"
+          for f in "utre-$VERSION-arm64.apk" "utre-$VERSION-linux-x86_64.tar.gz" \
+                   "utre-$VERSION-macos.zip" "utre-$VERSION-macos.zip.sig"; do
+            printf '%s\n' "$have" | grep -qxF "$f" || { echo "::error::release $TAG has no $f"; exit 1; }
+          done
+
+      # Outside in: a throwaway pacman with only our repository, our public key and
+      # SigLevel Required, as a user on a fresh machine would see it.
+      - name: Pull the new package from the repository
+        run: |
+          d="$(mktemp -d /tmp/urt.XXXX)"
+          mkdir -p "$d/db" "$d/cache" "$d/root" "$d/gpg"
+          cat > "$d/pacman.conf" <<EOF
+          [options]
+          RootDir = $d/root
+          DBPath = $d/db
+          CacheDir = $d/cache
+          GPGDir = $d/gpg
+          LogFile = $d/pacman.log
+          Architecture = x86_64
+          SigLevel = Required DatabaseRequired
+
+          [utre]
+          Server = https://github.com/$GITHUB_REPOSITORY/releases/download/arch-repo
+          EOF
+          pacman-key --config "$d/pacman.conf" --gpgdir "$d/gpg" --init
+          pacman-key --config "$d/pacman.conf" --gpgdir "$d/gpg" --add packaging/arch/utre-repo.asc
+          pacman-key --config "$d/pacman.conf" --gpgdir "$d/gpg" \
+            --lsign-key 8D9A9E543BB6D88237D174A78BE15C9843ADD341
+          pacman --config "$d/pacman.conf" -Sy
+          got="$(pacman --config "$d/pacman.conf" -Si utre-bin | sed -n 's/^Version *: *//p')"
+          echo "repository serves utre-bin $got"
+          [ "$got" = "$VERSION-1" ] || { echo "::error::expected utre-bin $VERSION-1 but the repository serves $got"; exit 1; }
+          pacman --config "$d/pacman.conf" -Sw --noconfirm -dd utre-bin
+          gpgconf --homedir "$d/gpg" --kill all || true
+          rm -rf "$d"

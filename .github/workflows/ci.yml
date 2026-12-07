@@ -1,7 +1,7 @@
 # Checks every pull request and every push to main. This is the merge gate for the
 # multi-agent workflow (CLAUDE.md "Multi-agent workflow"): agents work in local worktrees,
 # open PRs, and a PR merges only when this is green. The emulator, desktop QA and the
-# release APK stay local (android-release.yml builds the APK on tags).
+# release APK stay local (release.yml builds and publishes everything on tags).
 #
 # Caching: only runs on `main` SAVE caches; PR runs restore from main's cache (GitHub lets
 # a branch read its base branch's caches) and never write their own. That keeps the 10 GB

@@ -93,53 +93,57 @@ notes for plan/.
 ## 5. Release step
 
 Rule from the user (2026-11-25): after every feature request or batch (once finished, not after each step),
-without asking: commit, push, bump `version:` in `app/pubspec.yaml`, build the release APK, tag it and upload it
-as a GitHub pre-release, and update the Arch laptop. Since 2026-11-27 the laptop runs the signed `utre-bin`
+without asking: commit, push, bump `version:` in `app/pubspec.yaml`, tag it (CI builds and uploads the pre-release),
+and update the Arch laptop. Since 2026-11-27 the laptop runs the signed `utre-bin`
 package, so it updates through pacman (run by the user, who has sudo), not by rebuilding the checkout.
 
-After a feature batch merges, spawn a release agent with explicit authorisation. Its steps:
+Since the release workflow exists (`.github/workflows/release.yml`), a `v*` tag push builds and publishes
+everything in GitHub Actions; the laptop is not needed (it is the manual fallback, see below). **Until the user has
+set the secrets below, a tag run fails at the signing job: use the manual fallback.** After a feature
+batch merges, spawn a release agent with explicit authorisation. Its steps:
 1. A hand `sqlite3 ".backup"` of `utre.db` before any schema change (the daemon does not back up before
    migrating; `Store::open` only runs each migration in a transaction, and the user's `pacman -Syu` plus
    daemon restart is what runs it); check `user_version` and `PRAGMA integrity_check`.
 2. Update plan/ notes and the CLAUDE.md "Latest session" line.
-3. The bump and the notes go through a release branch and PR (`main` requires PRs since 2026-11-28): branch
-   `release-X` from origin/main, bump `version:` in `app/pubspec.yaml`, commit "app: version X (summary)", open the PR.
+3. The bump and the notes go through a release branch and PR (`main` requires PRs): branch `release-X` from
+   origin/main, bump `version:` in `app/pubspec.yaml`, commit "app: version X (summary)", open the PR.
 4. Wait for green CI on the PR (the `checks` command with its watch flag, in the background, under `timeout 30m`),
-   `gh pr merge <n> --rebase --delete-branch`, `git switch main && git pull --rebase`, then tag that commit.
-5. Run `scripts/agent-reap.sh`; check stray daemons with `pgrep -af utre-daemon` and each one's `UTRE_DB` in
+   `gh pr merge <n> --rebase --delete-branch`, `git switch main && git pull --rebase`.
+5. Tag that commit with an **annotated** tag whose message becomes the release notes (no footer), and push it:
+   `git tag -a vX -m "<notes>" && git push origin vX`. The workflow checks the tag against `pubspec.yaml`.
+6. Find the run (`gh run list --workflow release.yml --limit 1`) and wait for it with
+   `timeout 90m gh run watch <id>` via `run_in_background`. Jobs: prepare (creates the pre-release), apk
+   (signed, certificate checked against `packaging/android/release-cert.sha256`), linux (Arch container),
+   macos, publish (uploads, signs the macOS zip, publishes `utre-bin` to the `arch-repo` repository), verify
+   (pulls the package from the repository with `SigLevel = Required`, checks all four assets). A key mismatch or
+   a missing secret fails the run and publishes nothing: stop and report, never work around it.
+7. Verify yourself: `gh release view vX --json assets --jq '.assets[].name'` lists `utre-X-arm64.apk`,
+   `utre-X-linux-x86_64.tar.gz`, `utre-X-macos.zip` and `utre-X-macos.zip.sig`; and, optionally, the
+   outside-in check by hand (step 9 of the old recipe: a short temp dir under `$XDG_RUNTIME_DIR` with a
+   pacman.conf with `SigLevel = Required DatabaseRequired` and the `[utre]` `Server` line, a temp `--dbpath`,
+   `--cachedir` and `--gpgdir`, `fakeroot pacman-key --gpgdir ... --init/--add/--lsign-key`, then `-Sy` and
+   `-Sw --noconfirm -dd utre-bin`; clean up with `gpgconf --homedir $d/gpg --kill all`).
+8. Run `scripts/agent-reap.sh`; check stray daemons with `pgrep -af utre-daemon` and each one's `UTRE_DB` in
    `/proc/<pid>/environ`. Do not run `scripts/update-desktop.sh` on this laptop: it refuses (packaged install).
-   It is only for machines running the checkout build.
-6. Build the APK with `timeout 30m scripts/build-apk.sh` (it writes `dist/utre-X-arm64.apk` and checks the
-   signing certificate against `packaging/android/release-cert.sha256`; the fingerprint is set now, so never
-   pass `--allow-debug`), tag, `gh release create --prerelease` (notes with no footer).
-   If the script reports a key mismatch, stop and report: never publish that APK.
-7. Build the Linux tarball (`timeout 30m scripts/build-linux-tarball.sh`, writes
-   `dist/utre-X-linux-x86_64.tar.gz`) and upload it to the same pre-release
-   (`gh release upload vX dist/utre-X-linux-x86_64.tar.gz`).
-8. Publish: `scripts/pacman-repo-publish.sh X` (always; `--dry-run` to preview) adds the package to our pacman
-   repository on the `arch-repo` GitHub release (`packaging/arch/README.md`). It signs with the repo key in
-   the keyring (`--unsigned` opts out).
-9. Verify the repository from outside, without root. Make a short temp dir
-   (`d=$(mktemp -d "$XDG_RUNTIME_DIR/urt.XXXX")`: gpg-agent sockets fail on long paths) holding a pacman.conf
-   with `SigLevel = Required DatabaseRequired` and the `[utre]` `Server` line, plus a temp `--dbpath`,
-   `--cachedir` and `--gpgdir`. Then `fakeroot pacman-key --gpgdir $d/gpg --init`, `--add` the repo public key
-   (`packaging/arch/utre-repo.asc`) and `--lsign-key` it; `fakeroot pacman --config ... --dbpath ... --cachedir ... --gpgdir ... -Sy`
-   and `-Sw --noconfirm -dd utre-bin` must succeed and show the new version. Clean up:
-   `gpgconf --homedir $d/gpg --kill all`, then remove the temp dirs.
-10. macOS: pushing the tag starts `.github/workflows/macos-release.yml`, which builds `utre-X-macos.zip` and
-    uploads it to the release once the release exists (it waits up to 30 minutes, so create the release right
-    after pushing the tag in step 6). Find the run (`gh run list --workflow macos-release.yml --limit 1`), wait with
-    `timeout 60m gh run watch <id>` via `run_in_background`, then `scripts/macos-release-sign.sh X` (makes and
-    uploads the detached signature with the repo key; CI never has the key). Check both assets exist:
-    `gh release view vX --json assets --jq '.assets[].name'` lists `utre-X-macos.zip` and `utre-X-macos.zip.sig`.
-    The Mac's daemon updater needs both. Untagged re-runs: `gh workflow run macos-release.yml -f tag=vX`.
-11. `scripts/aur-publish.sh X` only once the user's AUR account and SSH key exist; until then skip it and
-    say so in the report.
-12. Run the reaper again.
-13. The final report tells the user to run `sudo pacman -Syu`, then `systemctl --user restart utre.service`
+9. `scripts/aur-publish.sh X` only once the user's AUR account and SSH key exist; until then skip it and
+   say so in the report.
+10. The final report tells the user to run `sudo pacman -Syu`, then `systemctl --user restart utre.service`
     and reopen the app (agents can't sudo). After they confirm, verify read-only: service active,
     `readlink /proc/<daemon pid>/exe` is `/usr/bin/utre-daemon`, `pacman -Q utre-bin` shows the new version,
     journal clean, schema version, app window `xwayland: true`, read-only `utre ls`.
+
+Re-running: `gh workflow run release.yml -f tag=vX` rebuilds a tag and uploads over its release.
+`gh workflow run release.yml -f dry_run=true` builds everything (APK, tarball, macOS zip) as workflow artifacts
+and changes no release or repository; use it to test workflow changes.
+
+Secrets (repository settings, set by the user): `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`,
+`ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`, `UTRE_GOOGLE_ANDROID_CLIENT_ID`, `UTRE_REPO_GPG_PRIVATE_KEY` and
+optionally `UTRE_REPO_GPG_PASSPHRASE`. Agents never set or read them.
+
+**Manual fallback** (if Actions is down or a secret is gone): the scripts still work on the laptop with the keys
+in place: `timeout 30m scripts/build-apk.sh` (never `--allow-debug`), `scripts/build-linux-tarball.sh`,
+`scripts/pacman-repo-publish.sh X` (`--dry-run` to preview), `scripts/macos-release-sign.sh X`, then upload with
+`gh release create`/`gh release upload`. Stop if the APK reports a key mismatch.
 
 - Releases are sequential. Don't start one while another is running.
 - Docs-only or tooling-only changes don't need an app release.

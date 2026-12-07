@@ -157,7 +157,7 @@ app/                  Flutter app (android, linux, macos)
                                sync/SyncWorker (WorkManager)
   test/               calendar + filter-rule tests;  integration_test/  shell tests (run with -d linux)
 packaging/arch/       PKGBUILD (+ .SRCINFO)
-.github/workflows/    android-release.yml (APK on v* tags; needs release-key secrets)
+.github/workflows/    release.yml (a v* tag builds the APK, Linux tarball and macOS zip, signs and publishes; needs the release secrets), ci.yml, cache-warm.yml
 tools/uniffi-bindgen/ uniffi-bindgen pinned to the library's UniFFI version
 scripts/              env.sh, gen-kotlin-bindings.sh, install-user-service.sh, install-desktop-entry.sh,
                       build-macos.sh (app + DMG), install-launch-agent.sh
@@ -185,12 +185,12 @@ Always start with `source scripts/env.sh`. It sets up rustup, which is keg-only 
 | Release APK (what to try on a device) | `timeout 30m scripts/build-apk.sh [--allow-debug]`: builds the arm64 release APK into `dist/utre-<version>-arm64.apk`, prints its signing cert SHA-256 and SHA-1, and fails if the cert differs from `packaging/android/release-cert.sha256` (or, while that file is empty, unless `--allow-debug`). Plain build: `cd app && flutter build apk --release --target-platform android-arm64` |
 | macOS app + DMG (daemon bundled) | `scripts/build-macos.sh` (`--no-dmg` for the .app only) → `dist/utre-<version>-macos.dmg` |
 | macOS LaunchAgent | `scripts/install-launch-agent.sh ["/Applications/Utre.app"]` (`--remove` to undo) |
-| Publish a test APK | bump `version:` in `app/pubspec.yaml`, build the release APK, then `gh release create vX.Y.Z <apk> --prerelease` (see v0.1.0) |
-| macOS release build (CI) | `.github/workflows/macos-release.yml` runs on every `v*` tag (or `gh workflow run macos-release.yml -f tag=vX.Y.Z`): builds `Utre.app`, uploads `utre-X.Y.Z-macos.zip` to the release |
-| Sign the macOS zip | `scripts/macos-release-sign.sh X.Y.Z` (after the workflow): downloads the zip, makes `utre-X.Y.Z-macos.zip.sig` with the repo key, uploads it. The Mac's daemon updater checks it |
+| Publish a test APK | bump `version:` in `app/pubspec.yaml` and push an annotated `vX.Y.Z` tag: `release.yml` does the rest. Manual fallback: build the release APK, then `gh release create vX.Y.Z <apk> --prerelease` |
+| Release (CI, on a `v*` tag) | `.github/workflows/release.yml`: pushing an annotated tag builds the signed APK, the Linux tarball (Arch container) and the macOS zip, uploads them to the pre-release, signs the macOS zip, publishes `utre-bin` to the pacman repo and verifies it from outside. `gh workflow run release.yml -f tag=vX` rebuilds a tag; `-f dry_run=true` builds only (workflow artifacts, no release). Needs the secrets listed in `.claude/multi-agent.md` section 5 |
+| Sign the macOS zip | `scripts/macos-release-sign.sh X.Y.Z`: CI runs it; by hand it is the fallback (downloads the zip, makes `utre-X.Y.Z-macos.zip.sig` with the repo key, uploads it). The Mac's daemon updater checks it |
 | Update this laptop | `sudo pacman -Syu` (`utre-bin` from our signed repo, run by the user), then `systemctl --user restart utre.service` and reopen the app. `scripts/update-desktop.sh` is only for machines running the checkout build: it rebuilds what changed (daemon and `utre` with `--profile fast`, the app as a Flutter release build), backs up the DB, restarts the daemon and relaunches the app (`--all` rebuilds everything, `--no-restart` only builds, `--check` prints `packaged` or `checkout`); on a packaged install it refuses to restart anything |
-| Linux tarball for the AUR (`utre-bin`) | `scripts/build-linux-tarball.sh [--version X.Y.Z]` → `dist/utre-<version>-linux-x86_64.tar.gz`; attach it to the GitHub release |
-| Publish to our pacman repo (`arch-repo` release) | `scripts/pacman-repo-publish.sh X.Y.Z [--dry-run]` (after the tarball is uploaded; signs with the repo key; `--unsigned` opts out) |
+| Linux tarball for the AUR (`utre-bin`) | `scripts/build-linux-tarball.sh [--version X.Y.Z]` → `dist/utre-<version>-linux-x86_64.tar.gz`; CI runs it in an Arch container, by hand it is the fallback (attach it to the GitHub release) |
+| Publish to our pacman repo (`arch-repo` release) | `scripts/pacman-repo-publish.sh X.Y.Z [--dry-run]` (CI runs it after the tarball is uploaded; by hand it is the fallback; signs with the repo key; `--unsigned` opts out) |
 | Publish `utre-bin` to the AUR | `scripts/aur-publish.sh X.Y.Z [--dry-run]` (needs the release asset and the user's AUR account and SSH key; not available yet) |
 
 The first Gradle build takes about 6 minutes, because cargokit compiles Rust for each Android ABI. Long builds are best run in the background.

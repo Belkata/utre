@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Sign the macOS release zip that CI built and upload the signature to the release.
 #   scripts/macos-release-sign.sh X.Y.Z
-# Downloads utre-X.Y.Z-macos.zip from release vX.Y.Z (macos-release.yml builds it), makes a binary
+# Downloads utre-X.Y.Z-macos.zip from release vX.Y.Z (release.yml builds it), makes a binary
 # detached OpenPGP signature utre-X.Y.Z-macos.zip.sig with UTRE_REPO_GPGKEY (default: the Utre
 # repository key, as in scripts/pacman-repo-publish.sh), verifies it and uploads it. The secret
-# key lives only on the release laptop, so this never runs in CI. The daemon's updater checks it.
+# key comes from the keyring: CI imports it from a secret (release.yml), or use the laptop. The updater checks it.
 set -euo pipefail
 
 gh_repo="Belkata/utre"
@@ -22,7 +22,7 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
 gh release download "$tag" --repo "$gh_repo" --pattern "$zip" --dir "$work" \
-  || { echo "release $tag has no $zip (is macos-release.yml finished?)" >&2; exit 1; }
+  || { echo "release $tag has no $zip (has release.yml finished?)" >&2; exit 1; }
 [[ -s "$work/$zip" ]] || { echo "$zip is missing or empty" >&2; exit 1; }
 
 gpg --batch --yes --detach-sign --local-user "$key" --output "$work/$zip.sig" "$work/$zip"
