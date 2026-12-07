@@ -284,3 +284,11 @@ Same idea as arranging tags, for the other two sidebar sections.
 - **API and bridge:** `api!` entries `PlaceList` and `PlaceFilter`, bridge `placeList` and `placeFilter`. The daemon needs the rebuild (an old daemon rejects them). CLI: `utre lists order <name> [--before <name>]`, `utre filter order <name> [--before <name>]`.
 - **Sidebar:** one generic `_ArrangeSection` serves Lists, Filters and Tags: the arrange button, drag handles (48 px on Android, 28 px on desktop), Alt+Up/Down, screen-reader move actions. Built-in entries stay fixed.
 - Not verified on the phone or in the running app.
+
+## Search (2026-12-07, v0.8.15; PR 81)
+- **View:** `ViewKind::Search`, with the query as the view id, limit 200. No sort menu and no quick add.
+- **Sidebar field:** typing searches live. Ctrl+F and `/` focus the field; Esc and the ✕ clear it and return to the previous view.
+- **Phone:** the field sits in the drawer; results update behind the drawer, and Enter closes the drawer to show them.
+- **CLI:** `utre search <words> [--limit N]`.
+- Wire protocol gains `SearchTasks` and a Search view kind, so the app and daemon must match (new daemon needed).
+- Not verified by eye on desktop or phone.
