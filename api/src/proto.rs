@@ -207,6 +207,7 @@ api! {
     read ResolveTaskId resolve_task_id(suffix: String) -> Option<String> => |s| s.resolve_task_id(&suffix);
     read Subtasks subtasks(parent_id: String) -> Vec<Task> => |s| s.subtasks(&parent_id);
     read Trash trash() -> Vec<Task> => |s| s.trash();
+    read SearchTasks search_tasks(query: String, limit: usize) -> Vec<Task> => |s| s.search_tasks(&query, limit);
     read Completed completed(limit: usize) -> Vec<Completion> => |s| s.completed(limit);
     read TaskTags task_tags(task_id: String) -> Vec<Tag> => |s| s.task_tags(&task_id);
     read Checklist checklist(task_id: String) -> Vec<ChecklistItem> => |s| s.checklist(&task_id);
