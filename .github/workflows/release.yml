@@ -303,7 +303,7 @@ jobs:
       - name: Arch packages
         run: |
           pacman -Syu --noconfirm --needed \
-            git curl unzip xz which clang cmake ninja pkgconf gtk3 rustup
+            git curl jq unzip xz which clang cmake ninja pkgconf gtk3 rustup
           git config --global --add safe.directory '*'
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
