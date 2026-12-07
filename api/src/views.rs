@@ -8,6 +8,9 @@ use utre_core::{
     offset_label, parse_when, when_label,
 };
 
+/// Most results the Search view shows.
+const SEARCH_LIMIT: usize = 200;
+
 /// Which kind of view the task list shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -18,9 +21,12 @@ pub enum ViewKind {
     Filter,
     Completed,
     Trash,
+    /// Title search; `id` holds the query.
+    Search,
 }
 
-/// What the task list shows. `id` names the list, tag or filter; it's unused otherwise.
+/// What the task list shows. `id` names the list, tag or filter (the query for Search);
+/// it's unused otherwise.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TaskView {
     pub kind: ViewKind,
@@ -219,7 +225,10 @@ pub fn sidebar(s: &Store, now: i64, tz: Tz) -> utre_core::Result<Sidebar> {
 
 /// Views with a sort menu; Completed and Trash keep their own order.
 fn sortable(kind: ViewKind) -> bool {
-    !matches!(kind, ViewKind::Completed | ViewKind::Trash)
+    !matches!(
+        kind,
+        ViewKind::Completed | ViewKind::Trash | ViewKind::Search
+    )
 }
 
 /// How a view is sorted: the device's one sort, shared by every sortable view.
@@ -267,10 +276,9 @@ fn sorted_tasks(
                 .filter;
             s.run_rule(&f.rule, sort, f.show_completed, now, tz)
         }
-        ViewKind::Completed | ViewKind::Trash => Err(utre_core::Error::Invalid(format!(
-            "the {:?} view can't be sorted",
-            view.kind
-        ))),
+        ViewKind::Completed | ViewKind::Trash | ViewKind::Search => Err(utre_core::Error::Invalid(
+            format!("the {:?} view can't be sorted", view.kind),
+        )),
     }
 }
 
@@ -297,6 +305,7 @@ pub fn tasks(s: &Store, view: &TaskView, now: i64, tz: Tz) -> utre_core::Result<
             sorted_tasks(s, view, &s.device_sort()?, now, tz)?
         }
         ViewKind::Trash => s.trash()?,
+        ViewKind::Search => s.search_tasks(view.id.as_deref().unwrap_or(""), SEARCH_LIMIT)?,
         ViewKind::Completed => {
             // Completion history: done tasks plus each occurrence of repeating ones.
             let mut rows = Vec::new();
@@ -785,6 +794,28 @@ mod tests {
         let rows = tasks(&s, &view, now, tz).unwrap();
         assert_eq!(rows.iter().map(|r| &r.id).collect::<Vec<_>>(), [&task]);
         assert!(s.inbox().unwrap().is_empty());
+    }
+
+    #[test]
+    fn search_view_lists_open_then_done_rows() {
+        let s = Store::open_in_memory().unwrap();
+        let tz = Tz::Europe__Sofia;
+        let now = 1_795_600_000_000;
+        let done = s.add_task("milk done").unwrap();
+        s.add_task("milk open").unwrap();
+        s.complete_task(&done.id).unwrap();
+        let view = TaskView {
+            kind: ViewKind::Search,
+            id: Some("mil".into()),
+        };
+        let rows = tasks(&s, &view, now, tz).unwrap();
+        assert_eq!(
+            rows.iter()
+                .map(|r| (r.title.as_str(), r.done))
+                .collect::<Vec<_>>(),
+            [("milk open", false), ("milk done", true)]
+        );
+        assert!(view_sort(&s, &view).unwrap().is_empty());
     }
 
     #[test]
