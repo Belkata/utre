@@ -33,6 +33,7 @@ The UI style is decided: **Soft** (rounded cards, teal placeholder accent, Manro
 ## Latest session (2026-11-26, Arch laptop, orchestrated multi-agent run; released as v0.8.0 to v0.8.7)
 
 Parallel agents in worktrees, each change a PR with green CI (PRs 19 to 44, all merged; nothing open).
+- **v0.8.15 (2026-12-07):** title search (PR 81): sidebar search field (Ctrl+F, `/`), `utre search`, `Store::search_tasks` (title-only, word prefix; notes later if wanted); no schema change (v11), new SearchTasks request so app and daemon must match. Unverified by eye on desktop and phone.
 - **v0.8.14 (2026-11-30):** JSON export (PR 76): `utre export [-o FILE]`, desktop sidebar 'Export data…' (to Downloads); format in plan/14. M6 done apart from the TickTick uninstall.
 - **v0.8.13 (2026-11-28):** fresh Android installs can start sync again (PR 72: SELinux denies hard links, the device key now falls back to renameat2/rename; plan/16). Every fresh install from v0.8.0 to v0.8.12 was stuck at 'Starting sync'.
 - **v0.8.12 (2026-11-28):** the first APK signed with the release key (cert SHA-256 60:98:6D:…:F5:C3, `packaging/android/release-cert.sha256`, enforced by `scripts/build-apk.sh`); phones on older debug-signed builds need one uninstall and reinstall (sync first, then pair again and sign in to Google). Also CI path filters, release-build caching, the u-tick logo on the README and website. `main` requires PRs.
