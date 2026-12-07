@@ -591,7 +591,7 @@ impl Ctx {
             }
             Command::Ls(args) => self.ls(args)?,
             Command::Search { words, limit } => {
-                let found = self.store.search_tasks(&words.join(" "), limit)?;
+                let found = self.store.search_tasks(words.join(" "), limit)?;
                 self.print_tasks(&found, "No tasks match.");
             }
             Command::Show { id } => self.show(&self.task_id(&id)?)?,
