@@ -151,6 +151,10 @@ class DeskController extends ChangeNotifier {
   /// The view that was open when a search began; Esc or clearing the field returns to it.
   TaskView? _beforeSearch;
 
+  /// Set by the shell on narrow layouts: pages with their own bar (the calendar) call it
+  /// from their search button to open the top-bar search.
+  VoidCallback? onSearchRequested;
+
   bool get searching => view.kind == ViewKind.search;
 
   /// Show tasks whose title matches [query]; a blank query leaves the search.
