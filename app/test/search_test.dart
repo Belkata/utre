@@ -12,8 +12,11 @@ Future<void> settle(WidgetTester t) async {
   await t.pump(const Duration(milliseconds: 250));
 }
 
-Future<void> pumpShell(WidgetTester t) async {
-  setSurface(t, const Size(1280, 780));
+Future<void> pumpShell(
+  WidgetTester t, [
+  Size size = const Size(1280, 780),
+]) async {
+  setSurface(t, size);
   await t.pumpWidget(
     themed(
       DeskShell(db: FakeDb(tasks: sampleTasks(DateTime.now()))),
@@ -78,5 +81,74 @@ void main() {
     await t.pump();
     await t.pump();
     expect(field.focusNode!.hasFocus, isTrue);
+  });
+
+  group('narrow layout', () {
+    const phone = Size(390, 780);
+
+    testWidgets(
+      'icon, type, results show with the drawer closed; back returns',
+      (t) async {
+        await pumpShell(t, phone);
+        expect(find.byKey(const Key('search-field')), findsNothing);
+        await t.tap(find.byKey(const Key('open-search')));
+        await settle(t);
+        expect(find.byKey(const Key('search-field')), findsOneWidget);
+        expect(find.text('Search tasks'), findsWidgets); // the prompt
+
+        await t.enterText(find.byKey(const Key('search-field')), 'groc');
+        await settle(t);
+        expect(find.text('Buy groceries'), findsOneWidget);
+        expect(find.text('Water the plants'), findsNothing);
+        expect(find.byType(Drawer), findsNothing);
+
+        await t.tap(find.byKey(const Key('search-clear')));
+        await settle(t);
+        expect(find.byKey(const Key('search-field')), findsOneWidget);
+        expect(find.text('Buy groceries'), findsNothing); // prompt, not Inbox
+
+        await t.tap(find.byKey(const Key('search-back')));
+        await settle(t);
+        expect(find.byKey(const Key('search-field')), findsNothing);
+        expect(find.byKey(const Key('open-search')), findsOneWidget);
+      },
+    );
+
+    testWidgets('a result opens the detail; back keeps the results', (t) async {
+      await pumpShell(t, phone);
+      await t.tap(find.byKey(const Key('open-search')));
+      await settle(t);
+      await t.enterText(find.byKey(const Key('search-field')), 'groc');
+      await settle(t);
+      await t.tap(find.text('Buy groceries'));
+      await settle(t);
+      await t.pageBack();
+      await settle(t);
+      expect(find.byKey(const Key('search-field')), findsOneWidget);
+      expect(find.text('Buy groceries'), findsOneWidget);
+      expect(find.text('Water the plants'), findsNothing);
+    });
+
+    testWidgets('system back leaves the search', (t) async {
+      await pumpShell(t, phone);
+      await t.tap(find.byKey(const Key('open-search')));
+      await settle(t);
+      await t.enterText(find.byKey(const Key('search-field')), 'plan');
+      await settle(t);
+      await t.binding.handlePopRoute();
+      await settle(t);
+      expect(find.byKey(const Key('search-field')), findsNothing);
+      expect(find.byKey(const Key('open-search')), findsOneWidget);
+    });
+
+    testWidgets('Ctrl+F enters the top-bar search, not the drawer', (t) async {
+      await pumpShell(t, phone);
+      await t.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await t.sendKeyEvent(LogicalKeyboardKey.keyF);
+      await t.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await settle(t);
+      expect(find.byKey(const Key('search-field')), findsOneWidget);
+      expect(find.byType(Drawer), findsNothing);
+    });
   });
 }
