@@ -81,3 +81,9 @@ Back to [[00 Overview]] · [[10 Roadmap]]. How M1 was built, and where it differ
 - Huge filter offsets return an error instead of panicking. `Store::write` rolls back when the closure panics. Tags caught in a concurrent-move loop show at the top instead of being hidden.
 - API socket: 16 MiB request cap, request panics caught, binding never deletes a non-socket path. Daemon: the reminder window only advances on success; SIGTERM shuts down cleanly. CLI: short-id panic fixed.
 - Open: the socket's chmod window in the macOS fallback directory.
+
+## Search (2026-12-07, v0.8.15; PR 81)
+- `Store::search_tasks(query, limit)` in `core/src/search.rs`. It matches the title column of `task_fts` with a column filter and word-prefix semantics, like the "text" filter field; FTS5's unicode61 case folding means Cyrillic works too.
+- Order: open tasks by due date (nulls last), priority descending and newest; then done tasks by most recent completion. Trashed tasks are excluded.
+- Matching notes too is a one-constant change (`SEARCH_COLUMNS`), deferred until the user wants it.
+- No schema change (still v11). API: `SearchTasks`; CLI: `utre search <words> [--limit N]`.
