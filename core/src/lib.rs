@@ -20,6 +20,7 @@ mod organize;
 mod recur;
 mod reminder;
 mod replica;
+mod search;
 mod store;
 mod task;
 mod view_sort;
