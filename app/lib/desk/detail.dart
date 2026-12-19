@@ -5,6 +5,7 @@ import '../src/rust/api/tasks.dart';
 import 'controller.dart';
 import 'date_picker.dart';
 import 'duration_picker.dart';
+import 'link_title.dart';
 import 'markdown.dart';
 import 'sidebar.dart' show askText;
 import 'task_list.dart';
@@ -340,7 +341,7 @@ class DetailPane extends StatelessWidget {
           _Section(
             icon: Icons.notes_rounded,
             title: 'Notes',
-            child: _Notes(
+            child: NotesBox(
               key: const Key('detail-notes'),
               value: d.notes,
               onSave: (v) => c.run(() => db.setNotes(id: id, notes: v)),
@@ -914,20 +915,23 @@ class _Section extends StatelessWidget {
 
 /// Notes in Markdown: rendered until you click it, then a text box with a
 /// formatting bar. Saves when it loses focus or on Done.
-class _Notes extends StatefulWidget {
-  const _Notes({super.key, required this.value, required this.onSave});
+class NotesBox extends StatefulWidget {
+  const NotesBox({super.key, required this.value, required this.onSave});
 
   final String value;
   final Future<void>? Function(String) onSave;
 
   @override
-  State<_Notes> createState() => _NotesState();
+  State<NotesBox> createState() => _NotesState();
 }
 
-class _NotesState extends State<_Notes> {
+class _NotesState extends State<NotesBox> {
   final _text = TextEditingController();
   final _focus = FocusNode();
   bool _editing = false;
+  bool _hover = false;
+  int _prevLen = 0;
+  final _tried = <String>{};
   late String _shown = widget.value;
 
   /// Saves notes a moment after typing stops (and on leaving), never over a newer remote value
@@ -938,7 +942,11 @@ class _NotesState extends State<_Notes> {
   void initState() {
     super.initState();
     _text.addListener(() {
-      if (_editing) _ed.edited(_text.text, widget.onSave);
+      if (!_editing) return;
+      _ed.edited(_text.text, widget.onSave);
+      // A paste (many characters at once) is a moment to title its links.
+      if (_text.text.length - _prevLen > 7) _linkify();
+      _prevLen = _text.text.length;
     });
     _focus.addListener(() {
       if (!_focus.hasFocus && _editing) _finish();
@@ -946,7 +954,7 @@ class _NotesState extends State<_Notes> {
   }
 
   @override
-  void didUpdateWidget(_Notes old) {
+  void didUpdateWidget(NotesBox old) {
     super.didUpdateWidget(old);
     if (widget.value == old.value) return;
     if (!_editing) {
@@ -969,6 +977,7 @@ class _NotesState extends State<_Notes> {
     _ed.dispose();
     _ed = DebouncedEdit(initial: widget.value);
     _text.text = _shown;
+    _prevLen = _text.text.length;
     setState(() => _editing = true);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -985,6 +994,43 @@ class _NotesState extends State<_Notes> {
     });
     _ed.edited(v, widget.onSave);
     _ed.flush();
+    _linkify();
+  }
+
+  /// Fetches the title of each bare URL once, then rewrites it as `[title](url)` if it
+  /// is still bare in the current text. Never blocks typing or saving.
+  void _linkify() {
+    final src = _editing ? _text.text : _shown;
+    for (final b in bareUrls(src)) {
+      if (!_tried.add(b.url)) continue;
+      final url = b.url;
+      LinkTitles.fetch(url).then((title) {
+        if (!mounted || title == null) return;
+        final cur = _editing ? _text.text : _shown;
+        final next = linkify(cur, url, title);
+        if (next == null) return;
+        if (_editing) {
+          final sel = _text.selection;
+          final at = cur.indexOf(url);
+          final delta = next.length - cur.length;
+          var off = sel.isValid ? sel.extentOffset : next.length;
+          if (off >= at + url.length) {
+            off += delta;
+          } else if (off > at) {
+            off = at + url.length + delta;
+          }
+          _text.value = TextEditingValue(
+            text: next,
+            selection: TextSelection.collapsed(
+              offset: off.clamp(0, next.length),
+            ),
+          );
+        } else {
+          setState(() => _shown = next);
+          widget.onSave(next);
+        }
+      });
+    }
   }
 
   /// Wrap the selection in [left]/[right], or insert them with the cursor between.
@@ -1022,49 +1068,84 @@ class _NotesState extends State<_Notes> {
     _focus.requestFocus();
   }
 
+  static const _pad = EdgeInsets.symmetric(horizontal: 14, vertical: 12);
+
   @override
   Widget build(BuildContext context) {
     final s = context.soft;
+    final touch = switch (Theme.of(context).platform) {
+      TargetPlatform.android || TargetPlatform.iOS => true,
+      _ => false,
+    };
     if (!_editing) {
       final empty = _shown.trim().isEmpty;
-      return InkWell(
-        borderRadius: BorderRadius.circular(12),
-        onTap: _edit,
-        child: Container(
-          width: double.infinity,
-          constraints: const BoxConstraints(minHeight: 64),
-          padding: const EdgeInsets.all(12),
-          decoration: BoxDecoration(
-            color: s.bg,
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: s.line),
+      final edit = Icon(Icons.edit_outlined, size: 15, color: s.mute);
+      return MouseRegion(
+        onEnter: (_) => setState(() => _hover = true),
+        onExit: (_) => setState(() => _hover = false),
+        child: Material(
+          color: s.line.withValues(alpha: _hover ? 0.4 : 0.22),
+          borderRadius: BorderRadius.circular(14),
+          child: InkWell(
+            key: const Key('notes-read'),
+            borderRadius: BorderRadius.circular(14),
+            onTap: _edit,
+            child: Container(
+              width: double.infinity,
+              constraints: const BoxConstraints(minHeight: 64),
+              // Same inset as the editor (plus its 1.5 px border) so switching doesn't jump.
+              padding: _pad + const EdgeInsets.all(1.5),
+              child: Stack(
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.only(right: 22),
+                    child: empty
+                        ? Text(
+                            'Add notes. Markdown works: **bold**, - lists, - [ ] tasks',
+                            style: manrope(
+                              13.5,
+                              FontWeight.w500,
+                              color: s.mute,
+                            ),
+                          )
+                        : MarkdownView(
+                            source: _shown,
+                            onChanged: (v) {
+                              setState(() => _shown = v);
+                              widget.onSave(v);
+                            },
+                          ),
+                  ),
+                  Positioned(
+                    top: 0,
+                    right: 0,
+                    child: Tooltip(
+                      message: 'Edit notes',
+                      child: touch || _hover
+                          ? edit
+                          : const SizedBox(width: 15, height: 15),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           ),
-          child: empty
-              ? Text(
-                  'Add notes. Markdown works: **bold**, - lists, - [ ] tasks',
-                  style: manrope(13, FontWeight.w500, color: s.mute),
-                )
-              : MarkdownView(
-                  source: _shown,
-                  onChanged: (v) {
-                    setState(() => _shown = v);
-                    widget.onSave(v);
-                  },
-                ),
         ),
       );
     }
+    final box = touch ? 48.0 : 32.0;
     Widget tool(IconData i, String tip, VoidCallback f) => IconButton(
       tooltip: tip,
-      visualDensity: VisualDensity.compact,
-      iconSize: 17,
+      iconSize: 19,
+      constraints: BoxConstraints.tightFor(width: box, height: box),
+      padding: EdgeInsets.zero,
       icon: Icon(i, color: s.mute),
       onPressed: f,
     );
     return Container(
       decoration: BoxDecoration(
         color: s.bg,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(14),
         border: Border.all(color: s.accent, width: 1.5),
       ),
       child: Column(
@@ -1074,30 +1155,51 @@ class _NotesState extends State<_Notes> {
               canRequestFocus: false,
               descendantsAreFocusable: false,
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(4, 2, 8, 0),
+                padding: const EdgeInsets.fromLTRB(6, 4, 6, 4),
                 child: Row(
                   children: [
-                    tool(Icons.format_bold, 'Bold', () => _wrap('**')),
-                    tool(Icons.format_italic, 'Italic', () => _wrap('*')),
-                    tool(Icons.code, 'Code', () => _wrap('`')),
-                    tool(Icons.title, 'Heading', () => _prefix('## ')),
-                    tool(
-                      Icons.format_list_bulleted,
-                      'List',
-                      () => _prefix('- '),
+                    Expanded(
+                      child: SingleChildScrollView(
+                        key: const Key('notes-toolbar'),
+                        scrollDirection: Axis.horizontal,
+                        child: Row(
+                          children: [
+                            tool(Icons.format_bold, 'Bold', () => _wrap('**')),
+                            tool(
+                              Icons.format_italic,
+                              'Italic',
+                              () => _wrap('*'),
+                            ),
+                            tool(Icons.code, 'Code', () => _wrap('`')),
+                            tool(Icons.title, 'Heading', () => _prefix('## ')),
+                            tool(
+                              Icons.format_list_bulleted,
+                              'List',
+                              () => _prefix('- '),
+                            ),
+                            tool(
+                              Icons.check_box_outlined,
+                              'Task',
+                              () => _prefix('- [ ] '),
+                            ),
+                            tool(
+                              Icons.link,
+                              'Link',
+                              () => _wrap('[', '](https://)'),
+                            ),
+                          ],
+                        ),
+                      ),
                     ),
-                    tool(
-                      Icons.check_box_outlined,
-                      'Task',
-                      () => _prefix('- [ ] '),
-                    ),
-                    tool(Icons.link, 'Link', () => _wrap('[', '](https://)')),
-                    const Spacer(),
-                    TextButton(
+                    FilledButton.tonal(
                       key: const Key('notes-done'),
                       onPressed: _finish,
-                      style: TextButton.styleFrom(
-                        visualDensity: VisualDensity.compact,
+                      style: FilledButton.styleFrom(
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        minimumSize: Size(64, touch ? 44 : 32),
+                        padding: const EdgeInsets.symmetric(horizontal: 14),
                       ),
                       child: const Text('Done'),
                     ),
@@ -1114,7 +1216,7 @@ class _NotesState extends State<_Notes> {
             minLines: 5,
             maxLines: 16,
             style: manrope(
-              13,
+              13.5,
               FontWeight.w500,
               color: s.fg,
             ).copyWith(height: 1.5),
@@ -1124,7 +1226,7 @@ class _NotesState extends State<_Notes> {
               border: InputBorder.none,
               enabledBorder: InputBorder.none,
               focusedBorder: InputBorder.none,
-              contentPadding: const EdgeInsets.all(12),
+              contentPadding: _pad,
             ),
           ),
         ],
