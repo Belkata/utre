@@ -201,13 +201,24 @@ class DeskController extends ChangeNotifier {
 
   /// Arrow keys: move the selection up or down the list.
   void moveSelection(int delta) {
-    if (tasks.isEmpty) return;
-    final i = tasks.indexWhere((t) => t.id == selectedId);
+    final shown = shownOrder?.call(tasks) ?? tasks;
+    if (shown.isEmpty) return;
+    final i = shown.indexWhere((t) => t.id == selectedId);
     final next = i < 0
-        ? (delta > 0 ? 0 : tasks.length - 1)
-        : (i + delta).clamp(0, tasks.length - 1);
-    select(tasks[next].id);
+        ? (delta > 0 ? 0 : shown.length - 1)
+        : (i + delta).clamp(0, shown.length - 1);
+    select(shown[next].id);
   }
+
+  /// The list pane sets this to the order it shows the tasks in (subtasks under their
+  /// parent, folded ones left out), so the arrow keys follow what is on screen.
+  List<TaskRow> Function(List<TaskRow>)? shownOrder;
+
+  /// Whether the list is split under due-date headers (see `TaskListPane`).
+  bool get groupedByDue =>
+      sortable(view.kind) &&
+      sortChoiceOf(sort)?.id == 'due' &&
+      tasks.any((t) => t.dueAt != null);
 
   /// Run a command; a failure becomes [error] instead of an exception.
   Future<T?> run<T>(Future<T> Function() command) async {
