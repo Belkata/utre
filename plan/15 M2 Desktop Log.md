@@ -292,3 +292,17 @@ Same idea as arranging tags, for the other two sidebar sections.
 - **CLI:** `utre search <words> [--limit N]`.
 - Wire protocol gains `SearchTasks` and a Search view kind, so the app and daemon must match (new daemon needed).
 - Not verified by eye on desktop or phone.
+
+## Nested subtasks (2026-12-20, v0.8.16; PR 90)
+- Subtasks are shown nested under their parent in every task list: indented 24 px per level (up to 3 levels) with a guide line. A chevron on the parent folds its subtasks.
+- **Fold state** is per device: `collapsed_tasks` in `desk.json` (desktop and phone).
+- **Due-date groups** keep a tree together in the top parent's group.
+- **Manual sort:** dragging a parent moves its whole subtree; subtask rows are not draggable.
+- **Arrow keys** follow the displayed (tree) order.
+- Code: `app/lib/desk/task_tree.dart`.
+- Not verified by eye on desktop or phone.
+
+## Update bar and build id (2026-12-20, v0.8.16; PR 92)
+- **Contract:** `Hello` gains an optional `build` (the app version from `app/pubspec.yaml`, read by `api/build.rs` into `utre_api::BUILD`). Old daemons omit it. `Api::daemon_build` returns the daemon's build; the bridge exposes `daemon_build()` and `app_build()`.
+- **UI:** the desktop app shows "Utre was updated. Restart to use the new version." when the daemon's build is newer than the app's or, on Linux, when `/proc/self/exe` is deleted (the package was replaced). Restart relaunches the app through a detached waiter.
+- No schema change (still v11). Not verified with a real upgrade or on macOS.
