@@ -101,6 +101,7 @@ impl Db {
             db: self.path.to_string_lossy().into_owned(),
             version: self.version.load(Ordering::SeqCst),
             pid: std::process::id(),
+            build: Some(crate::BUILD.to_string()),
         }
     }
 }
