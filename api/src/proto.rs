@@ -347,6 +347,9 @@ pub struct Hello {
     /// Bumped after every change, including other processes' writes it noticed.
     pub version: u64,
     pub pid: u32,
+    /// The daemon's build id ([`crate::BUILD`]). Absent from daemons older than this field.
+    #[serde(default)]
+    pub build: Option<String>,
 }
 
 /// A reply line.

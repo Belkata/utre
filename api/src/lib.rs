@@ -19,6 +19,10 @@ pub mod views;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
+/// This build's id: the app's `version:` (e.g. `0.8.15+32`), or `unknown` when it couldn't be
+/// read at compile time. The daemon sends it in `Hello`; the app compares it with its own.
+pub const BUILD: &str = env!("UTRE_BUILD");
+
 use serde::de::DeserializeOwned;
 use utre_core::Store;
 
@@ -83,6 +87,15 @@ impl Api {
             backend: Mutex::new(backend),
             db: Some(db.to_path_buf()),
         })
+    }
+
+    /// The build id of the daemon this handle talks to; `None` when opened directly or
+    /// when the daemon predates build ids.
+    pub fn daemon_build(&self) -> Option<String> {
+        match &*lock(&self.backend) {
+            Backend::Remote(c) => c.hello().build.clone(),
+            Backend::Local { .. } => None,
+        }
     }
 
     pub fn is_remote(&self) -> bool {
@@ -218,4 +231,24 @@ fn recover(db: &Path) -> anyhow::Result<Backend> {
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     // A panic mid-call can't leave SQLite half-written, so a poisoned lock is safe to reuse.
     m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+#[cfg(test)]
+mod build_tests {
+    use super::*;
+
+    #[test]
+    fn build_id_comes_from_pubspec() {
+        assert!(!BUILD.is_empty());
+        assert_ne!(BUILD, "unknown", "app/pubspec.yaml should be found");
+    }
+
+    #[test]
+    fn hello_parses_with_and_without_build() {
+        let old: Hello = serde_json::from_str(r#"{"db":"/x","version":3,"pid":7}"#).unwrap();
+        assert_eq!(old.build, None);
+        let new: Hello =
+            serde_json::from_str(r#"{"db":"/x","version":3,"pid":7,"build":"0.9.0+1"}"#).unwrap();
+        assert_eq!(new.build.as_deref(), Some("0.9.0+1"));
+    }
 }
