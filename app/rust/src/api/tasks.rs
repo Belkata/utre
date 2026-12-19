@@ -306,6 +306,13 @@ impl TaskDb {
         self.api.is_remote()
     }
 
+    /// The build id of the daemon behind this handle (`None` when opened directly, or when
+    /// the daemon is too old to say). After a daemon restart the next call reconnects first.
+    #[frb(sync)]
+    pub fn daemon_build(&self) -> Option<String> {
+        self.api.daemon_build()
+    }
+
     // ----- M0 Inbox page -----
 
     pub fn inbox(&self) -> anyhow::Result<Vec<TaskItem>> {
@@ -955,4 +962,10 @@ pub fn init_app() {
         }
     }
     flutter_rust_bridge::setup_default_user_utils();
+}
+
+/// This app's build id (the same value the daemon reports in `Hello`).
+#[frb(sync)]
+pub fn app_build() -> String {
+    utre_api::BUILD.to_string()
 }

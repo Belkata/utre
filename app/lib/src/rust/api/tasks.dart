@@ -20,6 +20,9 @@ String desktopDbPath() => RustLib.instance.api.crateApiTasksDesktopDbPath();
 void setTimeZone({required String name}) =>
     RustLib.instance.api.crateApiTasksSetTimeZone(name: name);
 
+/// This app's build id (the same value the daemon reports in `Hello`).
+String appBuild() => RustLib.instance.api.crateApiTasksAppBuild();
+
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<TaskDb>>
 abstract class TaskDb implements RustOpaqueInterface {
   Future<TaskItem> add({required String title});
@@ -70,6 +73,10 @@ abstract class TaskDb implements RustOpaqueInterface {
   /// A new tag named `name` under `parent_id` (or at the top); an existing sibling with
   /// that name is reused. Returns its id.
   Future<String> createTag({required String name, String? parentId});
+
+  /// The build id of the daemon behind this handle (`None` when opened directly, or when
+  /// the daemon is too old to say). After a daemon restart the next call reconnects first.
+  String? daemonBuild();
 
   Future<void> deleteFilter({required String id});
 
