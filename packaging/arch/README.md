@@ -28,8 +28,9 @@ sudo pacman -Syu utre-bin
 systemctl --user daemon-reload && systemctl --user enable --now utre.service
 ```
 
-After that `pacman -Syu` or `yay -Syu` updates the app, the daemon and the `utre` CLI. Restart the
-daemon after an update: `systemctl --user restart utre.service`.
+After that `pacman -Syu` or `yay -Syu` updates the app, the daemon and the `utre` CLI. The package restarts
+`utre.service` for every logged-in user who runs it (a pacman install hook); reopen the app
+afterwards.
 
 ## From source
 
