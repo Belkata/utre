@@ -2,12 +2,16 @@
 // (plan/04); this only changes how they are shown. Supported: headings, bold,
 // italic, strikethrough, inline code, fenced code, links, quotes, bullet,
 // numbered and task lists (checkboxes toggle the source), and rules.
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/gestures.dart';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart';
 
+import 'link_title.dart';
 import 'theme.dart';
 
 // ---- blocks ----------------------------------------------------------------
@@ -150,7 +154,7 @@ String toggleCheckbox(String source, int line) {
 
 // ---- inline ----------------------------------------------------------------
 
-final _inline = RegExp(
+final inlineRegex = RegExp(
   r'`([^`]+)`' // 1 code
   r'|\*\*(.+?)\*\*' // 2 bold
   r'|__(.+?)__' // 3 bold
@@ -158,19 +162,87 @@ final _inline = RegExp(
   r'|\*(?!\s)(.+?)(?<!\s)\*' // 5 italic
   r'|(?<![A-Za-z0-9])_(?!\s)(.+?)(?<!\s)_(?![A-Za-z0-9])' // 6 italic
   r'|\[([^\]]+)\]\(([^)\s]+)\)' // 7 text, 8 url
-  r'|(https?://[^\s<>)]+)', // 9 bare url
+  r'|((?:https?://|(?<![\w./@-])www\.(?=[A-Za-z0-9]))' // 9 bare url or www.
+  r'(?:[^\s<>()]|\([^\s<>()]*\))*' // (parentheses only in pairs)
+  r'(?<![.,;:!?\x27"\u2019\u201d\]}]))', // never ends in punctuation
 );
 
-Future<void> openLink(String url) async {
-  final uri = Uri.tryParse(url);
-  if (uri == null || !(uri.scheme == 'http' || uri.scheme == 'https')) return;
-  try {
+/// `www.x.org` opens as https; only http(s) links are ever opened.
+Uri? linkUri(String url) {
+  final u = url.startsWith('www.') ? 'https://$url' : url;
+  final uri = Uri.tryParse(u);
+  if (uri == null || !(uri.scheme == 'http' || uri.scheme == 'https')) {
+    return null;
+  }
+  return uri;
+}
+
+/// Opens links. Tests replace [open].
+class MdLinks {
+  static Future<bool> Function(String url) open = _open;
+
+  static Future<bool> _open(String url) async {
+    final uri = linkUri(url);
+    if (uri == null) return false;
+    try {
+      if (await launchUrl(uri, mode: LaunchMode.externalApplication)) {
+        return true;
+      }
+    } catch (_) {}
     if (Platform.isLinux) {
-      await Process.run('xdg-open', [url]);
-    } else if (Platform.isMacOS) {
-      await Process.run('open', [url]);
+      try {
+        await Process.start('xdg-open', [
+          uri.toString(),
+        ], mode: ProcessStartMode.detached);
+        return true;
+      } catch (_) {}
     }
-  } catch (_) {}
+    return false;
+  }
+}
+
+/// Opens [url]; says so in a SnackBar when nothing could open it.
+Future<void> openLink(BuildContext context, String url) async {
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  final ok = await MdLinks.open(url);
+  if (!ok) {
+    messenger?.showSnackBar(
+      const SnackBar(content: Text("Couldn't open link")),
+    );
+  }
+}
+
+/// A link's tap, plus a long press (phone) and a right click (desktop) that
+/// report where to offer "Copy link".
+class _LinkTap extends TapGestureRecognizer {
+  _LinkTap({required this.url, required this.onOpen, required this.onMenu}) {
+    onTap = () {
+      if (!_long) onOpen(url);
+    };
+    onTapDown = (d) {
+      _long = false;
+      _timer?.cancel();
+      _timer = Timer(const Duration(milliseconds: 500), () {
+        _long = true;
+        onMenu(url, d.globalPosition);
+      });
+    };
+    onTapUp = (_) => _timer?.cancel();
+    onTapCancel = () => _timer?.cancel();
+    onSecondaryTapUp = (d) => onMenu(url, d.globalPosition);
+  }
+
+  final String url;
+  final void Function(String) onOpen;
+  final void Function(String, Offset) onMenu;
+  Timer? _timer;
+  bool _long = false;
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
 }
 
 /// Inline Markdown as spans. Link recognizers are added to [taps], which the
@@ -180,17 +252,18 @@ List<InlineSpan> inlineSpans(
   TextStyle base,
   SoftColors s,
   List<GestureRecognizer> taps, {
-  void Function(String url)? onLink,
+  required void Function(String url) onLink,
+  required void Function(String url, Offset at) onMenu,
 }) {
   final spans = <InlineSpan>[];
   var at = 0;
-  for (final m in _inline.allMatches(text)) {
+  for (final m in inlineRegex.allMatches(text)) {
     if (m.start > at) {
       spans.add(TextSpan(text: text.substring(at, m.start), style: base));
     }
     at = m.end;
     List<InlineSpan> inner(String t, TextStyle st) =>
-        inlineSpans(t, st, s, taps, onLink: onLink);
+        inlineSpans(t, st, s, taps, onLink: onLink, onMenu: onMenu);
     if (m[1] != null) {
       spans.add(
         TextSpan(
@@ -237,9 +310,8 @@ List<InlineSpan> inlineSpans(
       );
     } else {
       final url = m[8] ?? m[9]!;
-      final label = m[7] ?? url;
-      final tap = TapGestureRecognizer()
-        ..onTap = () => (onLink ?? openLink)(url);
+      final label = m[7] ?? shortUrl(url);
+      final tap = _LinkTap(url: url, onOpen: onLink, onMenu: onMenu);
       taps.add(tap);
       spans.add(
         TextSpan(
@@ -288,12 +360,39 @@ class _MdTextState extends State<MdText> {
     super.dispose();
   }
 
+  Future<void> _menu(String url, Offset at) async {
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final overlay = Overlay.of(context).context.size ?? Size.zero;
+    final pick = await showMenu<bool>(
+      context: context,
+      position: RelativeRect.fromLTRB(
+        at.dx,
+        at.dy,
+        overlay.width - at.dx,
+        overlay.height - at.dy,
+      ),
+      items: const [PopupMenuItem(value: true, child: Text('Copy link'))],
+    );
+    if (pick != true) return;
+    await Clipboard.setData(
+      ClipboardData(text: linkUri(url)?.toString() ?? url),
+    );
+    messenger?.showSnackBar(const SnackBar(content: Text('Link copied')));
+  }
+
   @override
   Widget build(BuildContext context) {
     _disposeTaps();
     return Text.rich(
       TextSpan(
-        children: inlineSpans(widget.text, widget.style, context.soft, _taps),
+        children: inlineSpans(
+          widget.text,
+          widget.style,
+          context.soft,
+          _taps,
+          onLink: (u) => openLink(context, u),
+          onMenu: (u, at) => _menu(u, at),
+        ),
       ),
     );
   }
@@ -323,7 +422,13 @@ class MarkdownView extends StatelessWidget {
       final b = blocks[i];
       final prev = i > 0 ? blocks[i - 1] : null;
       // Tight spacing inside a list, looser between other blocks.
-      final gap = i == 0 ? 0.0 : (b is MdItem && prev is MdItem ? 3.0 : 10.0);
+      final gap = i == 0
+          ? 0.0
+          : b is MdItem && prev is MdItem
+          ? 4.0
+          : b is MdHeading
+          ? 16.0
+          : 10.0;
       children.add(
         Padding(
           padding: EdgeInsets.only(top: gap),
@@ -342,13 +447,13 @@ class MarkdownView extends StatelessWidget {
               ).copyWith(height: 1.3),
             ),
             MdPara() => MdText(b.text, style: body),
-            MdRule() => Divider(height: 8, color: s.line),
+            MdRule() => Divider(height: 12, color: s.line),
             MdCode() => Container(
               width: double.infinity,
-              padding: const EdgeInsets.all(10),
+              padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
-                color: s.line.withValues(alpha: 0.5),
-                borderRadius: BorderRadius.circular(8),
+                color: s.line.withValues(alpha: 0.55),
+                borderRadius: BorderRadius.circular(10),
               ),
               child: SelectableText(
                 b.text,
@@ -360,9 +465,14 @@ class MarkdownView extends StatelessWidget {
               ),
             ),
             MdQuote() => Container(
-              padding: const EdgeInsets.only(left: 10),
+              padding: const EdgeInsets.fromLTRB(12, 2, 0, 2),
               decoration: BoxDecoration(
-                border: Border(left: BorderSide(color: s.accent, width: 3)),
+                border: Border(
+                  left: BorderSide(
+                    color: s.accent.withValues(alpha: 0.7),
+                    width: 3,
+                  ),
+                ),
               ),
               child: MdText(b.text, style: body.copyWith(color: s.mute)),
             ),
@@ -404,7 +514,7 @@ class MarkdownView extends StatelessWidget {
       );
     } else {
       lead = SizedBox(
-        width: it.marker == '•' ? 16 : 24,
+        width: it.marker == '•' ? 18 : 26,
         child: Text(
           it.marker,
           style: body.copyWith(color: s.mute, fontWeight: FontWeight.w700),
@@ -412,7 +522,7 @@ class MarkdownView extends StatelessWidget {
       );
     }
     return Padding(
-      padding: EdgeInsets.only(left: 6.0 + it.indent * 16),
+      padding: EdgeInsets.only(left: 2.0 + it.indent * 18),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
