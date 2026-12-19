@@ -5,6 +5,7 @@ import '../src/rust/api/tasks.dart';
 import 'controller.dart';
 import 'duration_picker.dart' show durationShort;
 import 'task_sort.dart';
+import 'task_tree.dart';
 import 'theme.dart';
 
 /// The middle pane: header, quick add and the task cards.
@@ -17,10 +18,17 @@ class TaskListPane extends StatelessWidget {
     this.leading,
     this.onSearch,
     this.searchBar,
+    this.collapsed = const {},
+    this.onFold,
   });
 
   final DeskController c;
   final FocusNode addFocus;
+
+  /// Parent tasks whose subtasks are folded, and the callback for the chevron
+  /// (id, now folded). Kept per device by the shell.
+  final Set<String> collapsed;
+  final void Function(String id, bool folded)? onFold;
 
   /// A row was tapped (the narrow layout pushes the detail).
   final ValueChanged<String> onOpen;
@@ -41,32 +49,42 @@ class TaskListPane extends StatelessWidget {
 
   /// Sorted by due date: split the list under Overdue / Today / Tomorrow… headers.
   /// Only when something is dated (an all-undated list needs no single "No date" header).
-  bool get _grouped =>
-      sortable(c.view.kind) &&
-      sortChoiceOf(c.sort)?.id == 'due' &&
-      c.tasks.any((t) => t.dueAt != null);
+  bool get _grouped => c.groupedByDue;
 
   Widget _groupedList(List<TaskRow> rows) {
-    final groups = groupByDue(rows, DateTime.now());
+    final groups = treeGroups(rows, DateTime.now(), collapsed);
     return ListView(
       padding: const EdgeInsets.fromLTRB(12, 0, 12, 16),
       children: [
-        for (final (g, items) in groups) ...[
-          _GroupHeader(group: g, count: items.length),
-          for (final r in items) _card(r),
+        for (final (g, count, items) in groups) ...[
+          _GroupHeader(group: g, count: count),
+          for (final i in items) _card(i),
         ],
       ],
     );
   }
 
-  Widget _card(TaskRow row) => TaskCard(
-    key: ValueKey(row.id),
-    row: row,
-    selected: row.id == c.selectedId,
+  Widget _plainList(List<TaskRow> rows) {
+    final items = treeItems(rows, collapsed);
+    return ListView.builder(
+      padding: const EdgeInsets.fromLTRB(12, 0, 12, 16),
+      itemCount: items.length,
+      itemBuilder: (_, i) => _card(items[i]),
+    );
+  }
+
+  Widget _card(TreeItem item) => TaskCard(
+    key: ValueKey(item.row.id),
+    row: item.row,
+    selected: item.row.id == c.selectedId,
     showList: c.view.kind != ViewKind.list,
     hideTagId: c.view.kind == ViewKind.tag ? c.view.id : null,
-    onTap: () => onOpen(row.id),
-    onCheck: () => c.toggleDone(row.id),
+    onTap: () => onOpen(item.row.id),
+    onCheck: () => c.toggleDone(item.row.id),
+    depth: item.depth,
+    hasChildren: item.hasChildren,
+    folded: item.folded,
+    onFold: onFold == null ? null : () => onFold!(item.row.id, !item.folded),
   );
 
   @override
@@ -151,14 +169,15 @@ class TaskListPane extends StatelessWidget {
                 : rows.isEmpty
                 ? _EmptyState(kind: c.view.kind, title: empty)
                 : _manual
-                ? _ReorderableTasks(c: c, onOpen: onOpen)
+                ? _ReorderableTasks(
+                    c: c,
+                    onOpen: onOpen,
+                    collapsed: collapsed,
+                    onFold: onFold,
+                  )
                 : _grouped
                 ? _groupedList(rows)
-                : ListView.builder(
-                    padding: const EdgeInsets.fromLTRB(12, 0, 12, 16),
-                    itemCount: rows.length,
-                    itemBuilder: (_, i) => _card(rows[i]),
-                  ),
+                : _plainList(rows),
           ),
         ],
       ),
@@ -221,54 +240,69 @@ class _SortMenu extends StatelessWidget {
   }
 }
 
-/// Manual order: drag a card to move it (long-press on touch screens).
+/// Manual order: drag a card to move it (long-press on touch screens). A parent moves
+/// with its subtasks; subtasks are not draggable (they keep the order they have).
 class _ReorderableTasks extends StatelessWidget {
-  const _ReorderableTasks({required this.c, required this.onOpen});
+  const _ReorderableTasks({
+    required this.c,
+    required this.onOpen,
+    required this.collapsed,
+    required this.onFold,
+  });
 
   final DeskController c;
   final ValueChanged<String> onOpen;
+  final Set<String> collapsed;
+  final void Function(String id, bool folded)? onFold;
 
   @override
   Widget build(BuildContext context) {
-    final rows = c.tasks;
+    final forest = TaskForest(c.tasks);
+    final roots = forest.roots;
     final touch = switch (Theme.of(context).platform) {
       TargetPlatform.android || TargetPlatform.iOS => true,
       _ => false,
     };
+    Widget card(TreeItem item) => TaskCard(
+      row: item.row,
+      selected: item.row.id == c.selectedId,
+      showList: c.view.kind != ViewKind.list,
+      hideTagId: c.view.kind == ViewKind.tag ? c.view.id : null,
+      onTap: () => onOpen(item.row.id),
+      onCheck: () => c.toggleDone(item.row.id),
+      depth: item.depth,
+      hasChildren: item.hasChildren,
+      folded: item.folded,
+      onFold: onFold == null ? null : () => onFold!(item.row.id, !item.folded),
+    );
     return ReorderableListView.builder(
       padding: const EdgeInsets.fromLTRB(12, 0, 12, 16),
       buildDefaultDragHandles: false,
-      itemCount: rows.length,
+      itemCount: roots.length,
       onReorderItem: (from, to) {
-        final move = taskDrop([for (final r in rows) r.id], from, to);
+        final move = taskDrop([for (final r in roots) r.id], from, to);
         if (move != null) c.placeTask(move.id, move.before);
       },
       proxyDecorator: (child, _, _) =>
           Material(color: Colors.transparent, child: child),
       itemBuilder: (_, i) {
-        final row = rows[i];
-        final card = TaskCard(
-          row: row,
-          selected: row.id == c.selectedId,
-          showList: c.view.kind != ViewKind.list,
-          hideTagId: c.view.kind == ViewKind.tag ? c.view.id : null,
-          onTap: () => onOpen(row.id),
-          onCheck: () => c.toggleDone(row.id),
+        final row = roots[i];
+        final items = forest.flatten(row, collapsed);
+        final head = card(items.first);
+        final dragHead = touch
+            ? head
+            : MouseRegion(cursor: SystemMouseCursors.grab, child: head);
+        final tree = Column(
+          key: ValueKey('tree-${row.id}'),
+          children: [
+            touch
+                ? ReorderableDelayedDragStartListener(index: i, child: dragHead)
+                : ReorderableDragStartListener(index: i, child: dragHead),
+            for (final it in items.skip(1))
+              KeyedSubtree(key: ValueKey(it.row.id), child: card(it)),
+          ],
         );
-        return touch
-            ? ReorderableDelayedDragStartListener(
-                key: ValueKey(row.id),
-                index: i,
-                child: card,
-              )
-            : ReorderableDragStartListener(
-                key: ValueKey(row.id),
-                index: i,
-                child: MouseRegion(
-                  cursor: SystemMouseCursors.grab,
-                  child: card,
-                ),
-              );
+        return KeyedSubtree(key: ValueKey(row.id), child: tree);
       },
     );
   }
@@ -481,9 +515,21 @@ class TaskCard extends StatefulWidget {
     required this.onCheck,
     this.showList = true,
     this.hideTagId,
+    this.depth = 0,
+    this.hasChildren = false,
+    this.folded = false,
+    this.onFold,
   });
 
   final TaskRow row;
+
+  /// Nesting level (0 = top level): the card is indented one step per level.
+  final int depth;
+
+  /// Subtasks of this task are in the list: show the fold chevron.
+  final bool hasChildren;
+  final bool folded;
+  final VoidCallback? onFold;
   final bool selected;
   final bool showList;
 
@@ -572,8 +618,9 @@ class _TaskCardState extends State<TaskCard> {
       lineHeight: FirstLineAlign.lineHeightOf(context, titleStyle),
       textTop: meta.isEmpty ? 10 : 8,
     );
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 6),
+    final chevW = touch ? 48.0 : 32.0;
+    final card = Padding(
+      padding: EdgeInsets.only(bottom: 6, left: widget.depth * _indentStep),
       child: FocusRing(
         radius: 12,
         child: Material(
@@ -608,7 +655,12 @@ class _TaskCardState extends State<TaskCard> {
                 ConstrainedBox(
                   constraints: BoxConstraints(minHeight: touch ? 48 : 44),
                   child: Padding(
-                    padding: EdgeInsets.fromLTRB(touch ? 0 : 8, 4, 12, 4),
+                    padding: EdgeInsets.fromLTRB(
+                      touch ? 0 : 8,
+                      4,
+                      widget.hasChildren ? chevW : 12,
+                      4,
+                    ),
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
@@ -657,14 +709,59 @@ class _TaskCardState extends State<TaskCard> {
                     ),
                   ),
                 ),
+                if (widget.hasChildren)
+                  Positioned(
+                    right: 0,
+                    top: 0,
+                    bottom: 0,
+                    width: chevW,
+                    child: Center(
+                      child: IconButton(
+                        key: Key('fold-${row.id}'),
+                        tooltip: widget.folded
+                            ? 'Show subtasks'
+                            : 'Hide subtasks',
+                        padding: EdgeInsets.zero,
+                        constraints: BoxConstraints.tightFor(
+                          width: chevW,
+                          height: touch ? 48 : 32,
+                        ),
+                        visualDensity: VisualDensity.compact,
+                        iconSize: 20,
+                        color: s.mute,
+                        icon: Icon(
+                          widget.folded
+                              ? Icons.chevron_right
+                              : Icons.expand_more,
+                        ),
+                        onPressed: widget.onFold,
+                      ),
+                    ),
+                  ),
               ],
             ),
           ),
         ),
       ),
     );
+    if (widget.depth == 0) return card;
+    // A faint guide line down the left of the indent ties a subtask to its parent.
+    return Stack(
+      children: [
+        card,
+        Positioned(
+          left: (widget.depth - 1) * _indentStep + 11,
+          top: 0,
+          bottom: 6,
+          child: Container(width: 1.5, color: s.line),
+        ),
+      ],
+    );
   }
 }
+
+/// How far each nesting level of subtasks moves a card to the right.
+const _indentStep = 24.0;
 
 class _Meta extends StatelessWidget {
   const _Meta({required this.icon, required this.text});

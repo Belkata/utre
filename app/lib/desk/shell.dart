@@ -13,6 +13,7 @@ import 'search_field.dart';
 import 'export_data.dart';
 import 'sidebar.dart';
 import 'task_list.dart';
+import 'task_tree.dart';
 import 'theme.dart';
 
 /// Extra full-pane screens reachable from the sidebar (the calendar, Devices).
@@ -87,10 +88,27 @@ class _DeskShellState extends State<DeskShell> with WidgetsBindingObserver {
   double _dragFrom = 0;
   static const _minList = 300.0;
 
+  /// Fold or unfold a parent task's subtasks in the list (kept per device).
+  void _foldTask(String id, bool folded) {
+    setState(() {
+      folded ? _prefs.collapsedTasks.add(id) : _prefs.collapsedTasks.remove(id);
+    });
+    _prefs.save();
+  }
+
+  /// The tasks in the order the list shows them, for the arrow keys.
+  List<TaskRow> _shown(List<TaskRow> rows) => shownRows(
+    rows: rows,
+    collapsed: _prefs.collapsedTasks,
+    grouped: c.groupedByDue,
+    now: DateTime.now(),
+  );
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    c.shownOrder = _shown;
     c.addListener(_onChange);
     c.onSearchRequested = _enterPhoneSearch;
     c.reload();
@@ -667,6 +685,8 @@ class _DeskShellState extends State<DeskShell> with WidgetsBindingObserver {
                               c: c,
                               addFocus: _addFocus,
                               onOpen: _openRow,
+                              collapsed: _prefs.collapsedTasks,
+                              onFold: _foldTask,
                             ),
                           ),
                         ),
@@ -745,6 +765,8 @@ class _DeskShellState extends State<DeskShell> with WidgetsBindingObserver {
                           c: c,
                           addFocus: _addFocus,
                           onOpen: _openRow,
+                          collapsed: _prefs.collapsedTasks,
+                          onFold: _foldTask,
                           onSearch: _phoneSearch ? null : _enterPhoneSearch,
                           searchBar: _phoneSearch ? _phoneSearchBar() : null,
                           leading: IconButton(
