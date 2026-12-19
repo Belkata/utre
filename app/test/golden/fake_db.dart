@@ -52,6 +52,7 @@ TaskRow row(
   int checkTotal = 0,
   int subtasks = 0,
   int? duration,
+  String? parent,
 }) => TaskRow(
   id: id,
   title: title,
@@ -73,6 +74,7 @@ TaskRow row(
   checklistDone: checkDone,
   checklistTotal: checkTotal,
   subtasks: subtasks,
+  parentId: parent,
 );
 
 /// The tasks the task list and shell goldens show: every priority, every due group,
