@@ -179,3 +179,10 @@ Left: page routes (detail on phones) keep Material's default transition.
 - Indent step 24 px per level, with a guide line along the children.
 - The fold chevron sits at the card's right edge; its touch target is 48 px on the phone and 32 px on desktop.
 - Unverified by eye on desktop and phone.
+
+## Round 14: notes polish, links, link titles (2026-12-20, v0.8.17; PR 94)
+- Notes field: softer read mode (tinted surface, hover tint, pencil edit hint: on hover on desktop, always on the phone), better spacing for headings, lists, quotes and code; the editor toolbar scrolls sideways with 48 px targets on the phone, Done stays pinned, read and edit padding match. `_Notes` is now the public `NotesBox` in `app/lib/desk/detail.dart`.
+- Links did nothing on Android because `openLink` had no Android branch. Now url_launcher (plus `<queries>` VIEW http/https in the manifest). On Linux: url_launcher, then a detached `xdg-open` (the old blocking `Process.run` ignored failures). A "Couldn't open link" SnackBar on failure; Copy link by right-click or long press. Trailing punctuation is no longer part of a bare URL; `www.` autolinks.
+- Link titles (`app/lib/desk/link_title.dart`): on paste and on Done, bare URLs are fetched once (dart:io HttpClient, 5 s, 256 KB, og:title then title) and rewritten as `[Title](url)` if still bare. Untitled bare URLs show as `host > first/two...`. This is the first place Utre contacts arbitrary websites, and only for links the user pasted or saved.
+- Follow-up: a desktop tooltip with the full URL on the short form is not done.
+- No schema or protocol change (still v11). Unverified on the laptop app, a release APK on the phone, and with real network fetches.
