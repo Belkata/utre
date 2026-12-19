@@ -12,6 +12,7 @@ import 'calendar/calendar_page.dart';
 import 'desk/devices.dart';
 import 'desk/google.dart';
 import 'desk/shell.dart';
+import 'desk/update_bar.dart';
 import 'desk/updates.dart';
 import 'desk/theme.dart';
 import 'src/rust/api/sync.dart';
@@ -35,6 +36,7 @@ Future<void> main() async {
   // Desktop shares utre's database; Android keeps it in the app's files dir (the widget reads it there).
   final dbPath = desktop ? desktopDbPath() : '${dir.path}/utre.db';
   // On desktop, go through utre-daemon when it serves this database (plan/15).
+  if (desktop) rememberExecutable();
   final db = desktop
       ? await TaskDb.connectOrOpen(path: dbPath)
       : await TaskDb.open(path: dbPath);
@@ -77,35 +79,46 @@ class UtreApp extends StatelessWidget {
       theme: softTheme(Brightness.light),
       darkTheme: softTheme(Brightness.dark),
       themeMode: _themeMode,
-      home: DeskShell(
-        db: db,
-        pages: [
-          ShellPage(
-            'Calendar',
-            Icons.calendar_month_outlined,
-            (_, c) => CalendarPage(c: c),
-            railSidebar: true,
-            ownMenuButton: true,
-            top: true,
-          ),
-          if (peer case final p?)
-            ShellPage('Sync (spike)', Icons.sync, (_, _) => SyncPage(peer: p)),
-          ShellPage('Devices', Icons.devices, (_, _) => DevicesPage(db: db)),
-          // The phone updates itself from GitHub releases (Updater.kt).
-          if (WidgetBridge.supported)
+      home: _withUpdateBar(
+        DeskShell(
+          db: db,
+          pages: [
             ShellPage(
-              'Updates',
-              Icons.system_update_alt,
-              (_, _) => UpdatesPage(source: BridgeUpdates()),
+              'Calendar',
+              Icons.calendar_month_outlined,
+              (_, c) => CalendarPage(c: c),
+              railSidebar: true,
+              ownMenuButton: true,
+              top: true,
             ),
-          // Desktop: utre-daemon fetches. Phone: the app does, in-process (plan/19 slice 5).
-          ShellPage(
-            'Google Calendar',
-            Icons.event_repeat_outlined,
-            (_, _) => GooglePage(source: TaskDbGoogle(db)),
-          ),
-        ],
+            if (peer case final p?)
+              ShellPage(
+                'Sync (spike)',
+                Icons.sync,
+                (_, _) => SyncPage(peer: p),
+              ),
+            ShellPage('Devices', Icons.devices, (_, _) => DevicesPage(db: db)),
+            // The phone updates itself from GitHub releases (Updater.kt).
+            if (WidgetBridge.supported)
+              ShellPage(
+                'Updates',
+                Icons.system_update_alt,
+                (_, _) => UpdatesPage(source: BridgeUpdates()),
+              ),
+            // Desktop: utre-daemon fetches. Phone: the app does, in-process (plan/19 slice 5).
+            ShellPage(
+              'Google Calendar',
+              Icons.event_repeat_outlined,
+              (_, _) => GooglePage(source: TaskDbGoogle(db)),
+            ),
+          ],
+        ),
       ),
     );
   }
+
+  /// Desktop: the "Utre was updated. Restart" bar (update_bar.dart).
+  Widget _withUpdateBar(Widget shell) => Platform.isLinux || Platform.isMacOS
+      ? UpdateBarHost(probe: DesktopUpdateProbe(db), child: shell)
+      : shell;
 }
