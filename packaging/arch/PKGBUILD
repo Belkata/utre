@@ -6,6 +6,7 @@
 pkgname=utre-git
 pkgver=r0.0000000
 pkgrel=1
+install=utre-git.install
 pkgdesc="Local-first task manager: Flutter desktop app, tray daemon and utre CLI"
 arch=(x86_64)
 url="https://github.com/Belkata/utre"
