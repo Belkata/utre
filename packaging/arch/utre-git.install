@@ -1,0 +1,30 @@
+post_install() {
+  echo ">> Start the Utre daemon (tray, reminders, sync) with:"
+  echo "     systemctl --user daemon-reload && systemctl --user enable --now utre.service"
+}
+
+# Restart the user service for every logged-in user whose service is running, so the new daemon
+# takes over without a manual step. try-restart does nothing for users who never enabled it.
+# Every command is guarded: this must never fail the pacman transaction (chroots, containers and
+# CI have no systemd or logind, and then this is silent).
+post_upgrade() {
+  local restarted=0 uid user
+  if command -v loginctl >/dev/null 2>&1 && command -v systemctl >/dev/null 2>&1; then
+    while read -r uid user _; do
+      [[ -n "$user" ]] || continue
+      # Only when this user's manager runs the service.
+      systemctl --user -M "${user}@" is-active --quiet utre.service >/dev/null 2>&1 || continue
+      if systemctl --user -M "${user}@" try-restart utre.service >/dev/null 2>&1; then
+        echo "utre: restarted utre.service for ${user}"
+        restarted=1
+      fi
+    done < <(loginctl list-users --no-legend 2>/dev/null || true)
+  fi
+  if [[ "$restarted" -eq 1 ]]; then
+    echo ">> Close and reopen the Utre app to use the new version."
+  else
+    echo ">> If the daemon is running, restart it and reopen the app:"
+    echo "     systemctl --user daemon-reload && systemctl --user restart utre.service"
+  fi
+  return 0
+}
