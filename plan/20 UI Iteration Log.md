@@ -174,3 +174,8 @@ Left: page routes (detail on phones) keep Material's default transition.
 - **Calendar:** blocks, resizing, Google tasks-out and the Unscheduled drag preview use the length.
 - **Label gap:** at the minimum detail-pane width "Duration" sat about 6 px from its value. `PropRow`'s label column went from 58 to 66 px, so every row keeps a consistent gap; shell goldens regenerated.
 - Unverified on the phone, the Mac and real Google.
+
+## Round 13: nested subtasks (2026-12-20, v0.8.16; PR 90)
+- Indent step 24 px per level, with a guide line along the children.
+- The fold chevron sits at the card's right edge; its touch target is 48 px on the phone and 32 px on desktop.
+- Unverified by eye on desktop and phone.
