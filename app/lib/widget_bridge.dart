@@ -50,11 +50,17 @@ class WidgetBridge {
   /// each later tap through [listen]'s `onOpenTask`.
   static Future<String?> takeOpenTask() => _call<String>('takeOpenTask');
 
+  /// The source (`kind:id`, e.g. `list:<id>`, or `inbox:`) a widget header was tapped on:
+  /// what arrived before Flutter was ready, then each later tap through [listen]'s
+  /// `onOpenSource`.
+  static Future<String?> takeOpenSource() => _call<String>('takeOpenSource');
+
   /// Messages the Android side pushes: shared text and widget row taps. One handler
   /// serves both, because a channel has only one.
   static void listen({
     void Function(String text)? onShared,
     void Function(String taskId)? onOpenTask,
+    void Function(String source)? onOpenSource,
   }) {
     if (!supported) return;
     _channel.setMethodCallHandler((call) async {
@@ -62,6 +68,7 @@ class WidgetBridge {
       if (arg is! String) return;
       if (call.method == 'shared') onShared?.call(arg);
       if (call.method == 'openTask') onOpenTask?.call(arg);
+      if (call.method == 'openSource') onOpenSource?.call(arg);
     });
   }
 

@@ -13,7 +13,6 @@ import androidx.glance.GlanceModifier
 import androidx.glance.LocalContext
 import androidx.glance.action.ActionParameters
 import androidx.glance.action.actionParametersOf
-import androidx.glance.action.actionStartActivity
 import androidx.glance.appwidget.action.actionStartActivity as actionStartIntent
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.CheckBox
@@ -141,7 +140,7 @@ private fun Content(result: Result<WidgetList>?, source: Source) {
                 text = if (list == null) "Utre" else "${list.name} · ${list.rows.size}",
                 style = TextStyle(color = Soft.fg, fontSize = 16.sp, fontWeight = FontWeight.Bold),
                 maxLines = 1,
-                modifier = GlanceModifier.defaultWeight().clickable(actionStartActivity<MainActivity>()),
+                modifier = GlanceModifier.defaultWeight().clickable(actionStartIntent(MainActivity.openSourceIntent(context, source.kind, source.id))),
             )
             Box(
                 modifier = GlanceModifier

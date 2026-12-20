@@ -31,6 +31,8 @@ class MainActivity : FlutterActivity() {
     private var pendingShare: String? = null
     /** A task opened from the widget, until Flutter asks for it. */
     private var pendingTask: String? = null
+    /** A source (`kind:id`) opened from the widget's header, until Flutter asks for it. */
+    private var pendingSource: String? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -49,6 +51,11 @@ class MainActivity : FlutterActivity() {
                 "takeOpenTask" -> {
                     result.success(pendingTask)
                     pendingTask = null
+                }
+                // The source the widget header was tapped on, if the app was opened that way.
+                "takeOpenSource" -> {
+                    result.success(pendingSource)
+                    pendingSource = null
                 }
                 // The app changed tasks: redraw every placed widget.
                 "refresh" -> scope.launch {
@@ -128,6 +135,7 @@ class MainActivity : FlutterActivity() {
         if (savedInstanceState == null) {
             pendingShare = sharedText(intent)
             pendingTask = openedTask(intent)
+            pendingSource = openedSource(intent)
         }
         Reminders.ensureChannel(this)
         SyncWorker.enqueue(applicationContext)
@@ -158,6 +166,9 @@ class MainActivity : FlutterActivity() {
         openedTask(intent)?.let { task ->
             channel?.invokeMethod("openTask", task) ?: run { pendingTask = task }
         }
+        openedSource(intent)?.let { source ->
+            channel?.invokeMethod("openSource", source) ?: run { pendingSource = source }
+        }
         val text = sharedText(intent) ?: return
         channel?.invokeMethod("shared", text) ?: run { pendingShare = text }
     }
@@ -174,6 +185,13 @@ class MainActivity : FlutterActivity() {
     private fun openedTask(intent: Intent?): String? =
         if (intent?.action == OPEN_TASK) intent.getStringExtra("task") else null
 
+    private fun openedSource(intent: Intent?): String? =
+        if (intent?.action == OPEN_SOURCE) {
+            "${intent.getStringExtra("kind") ?: "inbox"}:${intent.getStringExtra("id") ?: ""}"
+        } else {
+            null
+        }
+
     override fun onDestroy() {
         scope.cancel()
         super.onDestroy()
@@ -181,6 +199,16 @@ class MainActivity : FlutterActivity() {
 
     companion object {
         private const val OPEN_TASK = "dev.utre.OPEN_TASK"
+        private const val OPEN_SOURCE = "dev.utre.OPEN_SOURCE"
+
+        /** Open the app on a list, tag or saved filter (or the Inbox): the widget header tap. */
+        fun openSourceIntent(context: android.content.Context, kind: String, id: String): Intent =
+            Intent(context, MainActivity::class.java)
+                .setAction(OPEN_SOURCE)
+                .putExtra("kind", kind)
+                .putExtra("id", id)
+                .setData(android.net.Uri.parse("utre://source/$kind/$id"))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
 
         /** Open the app on a task: the widget's row tap. */
         fun openTaskIntent(context: android.content.Context, taskId: String): Intent =
