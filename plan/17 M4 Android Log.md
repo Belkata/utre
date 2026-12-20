@@ -93,3 +93,7 @@ Back to [[00 Overview]] · [[10 Roadmap]] · [[07 Android App & Widget]] · [[16
 - **Unverified:** on the real Xiaomi (MIUI's installer, the permission screen, the live feed).
 - **Worktree gotcha:** `gradlew`, `gradlew.bat`, `local.properties` and `gradle/wrapper/gradle-wrapper.jar` are git-ignored, so a fresh worktree needs them copied, plus `flutter pub get`.
 - **Wrong signing key (PR 63):** an install that fails because the APK is signed with another key (STATUS_FAILURE_INCOMPATIBLE, or the INSTALL_FAILED_UPDATE_INCOMPATIBLE / inconsistent-certificates messages) sets status `wrong_key`, stores the version in the `wrongKey` pref so later checks skip it, and posts one notification per version ("Utre X needs a one-time reinstall"); the Updates page explains the reinstall. Only builds from 0.8.12 on have it. Not tried on a device.
+
+## Widget title opens its source (2026-12-20, v0.8.18; PR 96)
+- Tapping the widget's title starts the app with the `OPEN_SOURCE` intent (source kind and id). `MainActivity` keeps it (`takeOpenSource`) and the Dart side listens with `WidgetBridge.listen(onOpenSource)`, so the app opens that list, tag or filter instead of the Inbox. A deleted source falls back to the Inbox.
+- Checked with an adb intent and a Linux integration test only. Unverified: a real header tap on the phone.
