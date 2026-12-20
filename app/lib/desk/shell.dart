@@ -116,13 +116,21 @@ class _DeskShellState extends State<DeskShell> with WidgetsBindingObserver {
       if (mounted) setState(() => _prefs = p);
     });
     // Android share sheet: shared text or links become Inbox tasks.
-    WidgetBridge.listen(onShared: _addShared, onOpenTask: _openFromWidget);
+    WidgetBridge.listen(
+      onShared: _addShared,
+      onOpenTask: _openFromWidget,
+      onOpenSource: _openSourceFromWidget,
+    );
     WidgetBridge.takeShared().then((t) {
       if (t != null) _addShared(t);
     });
     // A widget row tap: open that task (cold start; later taps arrive through listen).
     WidgetBridge.takeOpenTask().then((t) {
       if (t != null) _openFromWidget(t);
+    });
+    // A widget header tap: open that list, tag or filter.
+    WidgetBridge.takeOpenSource().then((s) {
+      if (s != null) _openSourceFromWidget(s);
     });
   }
 
@@ -160,6 +168,31 @@ class _DeskShellState extends State<DeskShell> with WidgetsBindingObserver {
     } else {
       _replacing = false;
     }
+  }
+
+  /// A widget header tap (`kind:id`): show that list, tag or filter. One that was deleted
+  /// since falls back to the Inbox (the controller's reload does that).
+  void _openSourceFromWidget(String source) {
+    if (!mounted) return;
+    final i = source.indexOf(':');
+    final kind = i < 0 ? source : source.substring(0, i);
+    final id = i < 0 ? '' : source.substring(i + 1);
+    final vk = switch (kind) {
+      'list' => ViewKind.list,
+      'tag' => ViewKind.tag,
+      'filter' => ViewKind.filter,
+      _ => ViewKind.inbox,
+    };
+    // A detail may be open on the phone: start from the list.
+    _replacing = true;
+    Navigator.of(context).popUntil((r) => r.isFirst);
+    _replacing = false;
+    _showTasks();
+    c.open(
+      vk == ViewKind.inbox || id.isEmpty
+          ? const TaskView(kind: ViewKind.inbox)
+          : TaskView(kind: vk, id: id),
+    );
   }
 
   Future<void> _addShared(String text) async {
