@@ -3,11 +3,26 @@ package dev.utre.utre.widget
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.content.res.ColorStateList
+import android.content.res.Configuration
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
+import android.os.Build
+import android.text.Editable
+import android.text.InputType
+import android.text.SpannableStringBuilder
+import android.text.TextUtils
+import android.text.TextWatcher
+import android.text.style.ForegroundColorSpan
+import android.text.style.StyleSpan
+import android.widget.ImageButton
+import android.widget.ImageView
+import dev.utre.utre.R
 import android.os.Bundle
 import android.view.Gravity
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
-import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -29,18 +44,64 @@ class QuickAddActivity : Activity() {
         val dp = resources.displayMetrics.density
         fun px(v: Int) = (v * dp).toInt()
 
+        val dark = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK ==
+            Configuration.UI_MODE_NIGHT_YES
+        // The Soft style's colours (the widget's `Soft`, app/lib/desk/theme.dart).
+        val panel = if (dark) 0xFF151821.toInt() else 0xFFF7F8FB.toInt()
+        val card = if (dark) 0xFF1B1F2A.toInt() else 0xFFFFFFFF.toInt()
+        val fg = if (dark) 0xFFE6E9F2.toInt() else 0xFF1F2433.toInt()
+        val mute = if (dark) 0xFF8F97AD.toInt() else 0xFF7A8197.toInt()
+        val accent = if (dark) 0xFF3CC9B5.toInt() else 0xFF12A594.toInt()
+        val onAccent = if (dark) 0xFF0B2A26.toInt() else 0xFFFFFFFF.toInt()
+        val border = if (dark) 0xFF2B3140.toInt() else 0xFFE1E5EE.toInt()
+
+        fun shape(fill: Int, radius: Int, stroke: Int? = null) = GradientDrawable().apply {
+            setColor(fill)
+            cornerRadius = px(radius).toFloat()
+            if (stroke != null) setStroke(px(1), stroke)
+        }
+
         val input = EditText(this).apply {
             hint = "Task title"
+            setHintTextColor(mute)
+            setTextColor(fg)
+            textSize = 16f
             setSingleLine()
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
             imeOptions = EditorInfo.IME_ACTION_DONE
-            // A dismissed keyboard would leave an empty dialog; keep it up.
             setSelectAllOnFocus(true)
+            setPadding(px(14), px(12), px(14), px(12))
+            highlightColor = (accent and 0x00FFFFFF) or 0x55000000
+            if (Build.VERSION.SDK_INT >= 29) {
+                textCursorDrawable = GradientDrawable().apply {
+                    setColor(accent)
+                    setSize(px(2), 0)
+                }
+            }
+            val idle = shape(card, 14, border)
+            val focused = shape(card, 14, accent)
+            background = idle
+            setOnFocusChangeListener { _, has -> background = if (has) focused else idle }
         }
-        val add = Button(this).apply { text = "Add" }
+        // A round accent arrow; muted while the field is empty.
+        val add = ImageButton(this).apply {
+            setImageResource(R.drawable.ic_quick_add_send)
+            setColorFilter(onAccent)
+            scaleType = ImageView.ScaleType.CENTER
+            contentDescription = "Add"
+            background = RippleDrawable(
+                ColorStateList.valueOf(0x33FFFFFF),
+                shape(accent, 24),
+                shape(0xFFFFFFFF.toInt(), 24),
+            )
+            isEnabled = false
+            alpha = 0.4f
+        }
         var submitted = false
         val submit = {
             val title = input.text.toString().trim()
             if (title.isEmpty()) {
+                // Nothing to add: Enter on an empty field just closes the dialog.
                 finish()
             } else if (!submitted) {
                 // Enter on the keyboard and the button must not both add the task.
@@ -58,23 +119,43 @@ class QuickAddActivity : Activity() {
         }
         add.setOnClickListener { submit() }
         input.setOnEditorActionListener { _, _, _ -> submit(); true }
+        input.addTextChangedListener(object : TextWatcher {
+            override fun afterTextChanged(s: Editable?) {
+                val has = !s.isNullOrBlank() && !submitted
+                add.isEnabled = has
+                add.alpha = if (has) 1f else 0.4f
+            }
+            override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, a: Int) {}
+            override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) {}
+        })
 
         val heading = TextView(this).apply {
-            text = "Add to ${intent.getStringExtra(NAME) ?: "Inbox"}"
-            textSize = 16f
-            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            val name = intent.getStringExtra(NAME) ?: "Inbox"
+            text = SpannableStringBuilder("Add to ").apply {
+                setSpan(ForegroundColorSpan(mute), 0, length, 0)
+                val from = length
+                append(name)
+                setSpan(ForegroundColorSpan(fg), from, length, 0)
+                setSpan(StyleSpan(Typeface.BOLD), from, length, 0)
+            }
+            textSize = 15f
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
         }
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             addView(input, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-            addView(add)
+            addView(add, LinearLayout.LayoutParams(px(48), px(48)).apply { leftMargin = px(10) })
         }
         setContentView(
             LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                setPadding(px(20), px(16), px(20), px(8))
-                addView(heading)
+                background = shape(panel, 24)
+                setPadding(px(20), px(20), px(20), px(20))
+                addView(heading, LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply { bottomMargin = px(14) })
                 addView(row)
             },
         )

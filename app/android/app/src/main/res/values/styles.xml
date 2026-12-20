@@ -16,5 +16,10 @@
         <item name="android:windowBackground">?android:colorBackground</item>
     </style>
     <!-- The widget's own dialogs (setup and quick add). -->
-    <style name="DialogTheme" parent="@android:style/Theme.DeviceDefault.Light.Dialog" />
+    <style name="DialogTheme" parent="@android:style/Theme.DeviceDefault.Light.Dialog">
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowIsFloating">true</item>
+        <item name="android:backgroundDimEnabled">true</item>
+    </style>
 </resources>

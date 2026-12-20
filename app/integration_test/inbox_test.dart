@@ -681,4 +681,45 @@ void main() {
     await settle(tester);
     expect(find.byKey(const Key('detail-title')), findsNothing);
   });
+
+  Future<void> widgetHeaderTap(WidgetTester tester, String source) async {
+    await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+      'utre/widget',
+      const StandardMethodCodec().encodeMethodCall(
+        MethodCall('openSource', source),
+      ),
+      (_) {},
+    );
+    await settle(tester);
+  }
+
+  testWidgets('a widget header tap opens that list, or the Inbox if gone', (
+    tester,
+  ) async {
+    WidgetBridge.forceSupported = true;
+    addTearDown(() => WidgetBridge.forceSupported = false);
+    final db = await pumpApp(tester, size: const Size(420, 860));
+    final list = await db.createList(name: 'Errands');
+    await db.addIn(
+      view: TaskView(kind: ViewKind.list, id: list),
+      title: 'Buy bread',
+    );
+    await addTask(tester, 'Loose');
+    await settle(tester);
+    expect(find.text('Buy bread'), findsNothing);
+
+    // Opens the list, also from a task's detail page.
+    await tester.tap(find.text('Loose'));
+    await settle(tester);
+    expect(find.byKey(const Key('detail-title')), findsOneWidget);
+    await widgetHeaderTap(tester, 'list:$list');
+    expect(find.byKey(const Key('detail-title')), findsNothing);
+    expect(find.text('Buy bread'), findsOneWidget);
+    expect(find.text('Loose'), findsNothing);
+
+    // A source that no longer exists falls back to the Inbox.
+    await widgetHeaderTap(tester, 'list:gone');
+    expect(find.text('Loose'), findsOneWidget);
+    expect(find.text('Buy bread'), findsNothing);
+  });
 }
