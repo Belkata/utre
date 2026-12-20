@@ -186,3 +186,7 @@ Left: page routes (detail on phones) keep Material's default transition.
 - Link titles (`app/lib/desk/link_title.dart`): on paste and on Done, bare URLs are fetched once (dart:io HttpClient, 5 s, 256 KB, og:title then title) and rewritten as `[Title](url)` if still bare. Untitled bare URLs show as `host > first/two...`. This is the first place Utre contacts arbitrary websites, and only for links the user pasted or saved.
 - Follow-up: a desktop tooltip with the full URL on the short form is not done.
 - No schema or protocol change (still v11). Unverified on the laptop app, a release APK on the phone, and with real network fetches.
+
+## Round 15: widget quick-add dialog (2026-12-20, v0.8.18; PR 96)
+- The widget's **+** dialog is in the Soft style: no title bar, a 24 dp rounded card, an "Add to <name>" heading, a filled rounded field with a teal focus border, and a round teal arrow button that is disabled while the field is empty. Day and night follow `uiMode`.
+- Unverified: a real widget on the phone, and how a long source name renders in the heading.
